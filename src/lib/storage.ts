@@ -1,0 +1,37 @@
+import { connectFirestoreEmulator, getFirestore, doc, runTransaction } from "firebase/firestore/lite";
+import { z } from "zod";
+import { app, auth, emulate } from "./firebase";
+import { actionSchema, applyAction, vaultSchema, starterVault, type Action, type Vault } from "./vault";
+
+const db = app && getFirestore(app);
+if (emulate && db) connectFirestoreEmulator(db, "127.0.0.1", 8080);
+
+const savedVault = z.object({
+  version: z.number().int().positive(),
+  data: vaultSchema
+});
+export class StaleVault extends Error {}
+export type Snapshot = { version: number; data: Vault };
+
+export async function accessVault(uid: string, change?: { version: number; action: Action }): Promise<Snapshot> {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again to open your vault.");
+  const ref = doc(db, "vaults", uid);
+  return runTransaction(db, async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists()) {
+      if (change) throw new StaleVault("Your vault has changed. Review the latest notes.");
+      const first = { version: 1, data: starterVault() };
+      tx.set(ref, first);
+      return first;
+    }
+    const current = savedVault.parse(snapshot.data());
+    if (!change) return current;
+    if (current.version !== change.version) throw new StaleVault("Your vault changed in another tab. Review the latest notes and try again.");
+    const next = { version: current.version + 1, data: applyAction(current.data, actionSchema.parse(change.action)) };
+    if (new TextEncoder().encode(JSON.stringify(next)).length > 768 * 1024) {
+      throw new Error("This vault is full. Shorten or remove a note before saving.");
+    }
+    tx.set(ref, next);
+    return next;
+  });
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.firebase/
+.env*
+!.env.example
+*.log
+*.tsbuildinfo
+
+# Credentials, test output and operating-system files
+serviceAccount*.json
+service-account*.json
+*-firebase-adminsdk-*.json
+coverage/
+.DS_Store
+Thumbs.db

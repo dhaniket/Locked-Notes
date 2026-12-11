@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /vaults/{uid} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      function validVault() {
+        let v = request.resource.data;
+        return v.keys().hasAll(['version', 'data']) && v.keys().hasOnly(['version', 'data'])
+          && v.version is int
+          && v.data is map && v.data.keys().hasAll(['notes', 'collections']) && v.data.keys().hasOnly(['notes', 'collections', 'bundles'])
+          && v.data.notes is list && v.data.notes.size() <= 500
+          && v.data.collections is list && v.data.collections.size() > 0 && v.data.collections.size() <= 100
+          && (!('bundles' in v.data) || (v.data.bundles is list && v.data.bundles.size() <= 50));
+      }
+      allow get: if isOwner();
+      allow create: if isOwner() && validVault() && request.resource.data.version == 1;
+      allow update: if isOwner() && validVault() && request.resource.data.version == resource.data.version + 1;
+    }
+  }
+}
