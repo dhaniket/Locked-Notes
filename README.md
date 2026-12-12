@@ -12,7 +12,7 @@ npm ci
 npm run dev
 ```
 
-3. Open the local URL printed by Vite. Try **New note**, **Build context**, and **Copy context**. Without Firebase settings, the demo uses six examples and stores edits in this browser tab.
+3. Open the local URL printed by Vite. Pick a template or write a **New note**, then try **Build context** and **Copy**. Without Firebase settings you use the site as a guest: notes stay in that browser tab until it is closed.
 4. To work with Codex, leave the dev server running, open a second terminal in the same folder, and start `codex` if installed. Project guidance is in `AGENTS.md`.
 
 ## Connect your own Firebase project when ready
@@ -27,7 +27,7 @@ Copy-Item .env.example .env.local
 ```
 
 Fill in the four `VITE_FIREBASE_*` settings in `.env.local` from the Web app config. Keep the emulator switch false for a real Firebase project. These are browser app identifiers. Service account keys and admin credentials belong outside the frontend.
-5. Restart the dev server, open its localhost URL, and click **Sign in with Google**. Create a note, refresh and confirm it is still available. After making edits in the demo, signing in offers an explicit import.
+5. Restart the dev server, open its localhost URL, and click **Sign in with Google**. Create a note, refresh and confirm it is still available. Notes written as a guest are offered for import after signing in.
 
 ## Local emulator option
 
@@ -56,8 +56,8 @@ The build type-checks the source and writes the Firebase Hosting files to `dist/
 | Identity | Firebase Authentication with the Google provider. Account changes remount the workspace under the new UID. |
 | Private notes | Firestore stores one versioned document at `vaults/{uid}` containing notes, collections and optional bundles. Security rules allow individual document reads and writes only by its owner. Collection-wide reads are disabled. |
 | Consistency | Transactions initialize a new vault and compare revisions on saves. A stale edit reloads the latest data and lets the user review before retrying. |
-| Scope | A personal vault is limited to 500 notes, 100 collections and a conservative 768 KiB serialized write budget. A larger or collaborative product would benefit from separate note documents. |
-| Portability | `src/lib/vault.ts` contains note validation, edits, demo import and context formatting independently of Firebase. |
+| Scope | A personal vault is limited to 500 notes, 100 collections, 50 saved contexts and a conservative 768 KiB serialized write budget. Edited previews saved with contexts count toward that budget. A larger or collaborative product would benefit from separate note documents. |
+| Portability | `src/lib/vault.ts` contains note validation, edits, guest import, templates, context formatting, preview-edit merging and private-detail hiding independently of Firebase. |
 
 The app has no Cloudflare or Drizzle runtime and requires no local SQL migration. This is a fresh Firebase data store; an existing hosted account's records are separate. The AI workflow uses copy and paste.
 
@@ -70,13 +70,17 @@ The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency
 
 ## Improvements in this revision
 
-- **Chat handoff:** copy a summary prompt into a long chat, save the reply as a Session note, then continue in a new chat with that session and your starred notes.
-- **Bundles:** save a selection of notes by name and reuse it. Bundles reference notes, so editing a note updates every bundle that uses it.
-- **Destinations:** format context as a new chat message, Claude Project instructions, ChatGPT custom instructions (with a 1,500-character check), or a downloadable CLAUDE.md or AGENTS.md file.
-- **Private details:** wrap text in `[[ ]]` (or use Mark as private) to copy it as `[PRIVATE]`, or `[[LABEL: text]]` to copy it as `[LABEL]`. The builder can show them when needed.
-- **Deployment note:** bundles add an optional `bundles` list to `vaults/{uid}`. Publish the updated `firestore.rules` together with the new Hosting build; with the old rules, saving bundles and creating new accounts fails.
+- **Chat handoff:** copy a summary prompt into a long chat and paste the reply back. It is saved as a Handoff note when the dialog closes (**Don't save** discards it). Select **Build context** on that note to continue in a new chat.
+- **Build context from any note:** every note card has **Build context** and **Copy**. The builder lists notes in the order they are ticked, has an inline **+ Add a note** form that ticks the new note, and its pencil opens the full note editor on top.
+- **Saved contexts:** give a selection a name and it autosaves (listed under Saved contexts in the sidebar; stored as `bundles`). A saved context remembers its notes, their order, its destination and any preview edits. It references notes, so editing a note updates every saved context that uses it. Closing an unnamed selection with changes offers **Save this as a context?**.
+- **Editable preview:** the builder's preview can be edited before copying. When notes are ticked or unticked, edits are carried over by a line-based merge; only an edit to a note that was removed asks to update the preview.
+- **Destinations:** format context as a new chat message (each note as its title and text), Claude Project instructions, ChatGPT custom instructions (with a 1,500-character check), or a downloadable CLAUDE.md or AGENTS.md file.
+- **Private details:** wrap text in `[[ ]]` (or use Mark as private) to copy it as `[PRIVATE]`, or `[[LABEL: text]]` to copy it as `[LABEL]`. The builder hides them by default; with Hide ticked they stay hidden in preview edits too, including a value changed while they were shown.
+- **Onboarding:** guests and new accounts start with an empty vault in one **General** collection, with fill-in-the-blank templates (templates belong to Personal, Work or Learning and are offered where those collections exist; General offers all). A guest's notes stay in the browser tab and can be imported after signing in.
+- **Safer editing:** the note editor, Chat handoff and builder ask before discarding unsaved changes, inside the site rather than with a browser prompt. Esc closes only the top dialog. A note editor refuses to save over a newer version of the note.
+- **Deployment note:** saved contexts are an optional `bundles` list in `vaults/{uid}`; each may also carry an optional `target` and `edit`. Publish the updated `firestore.rules` together with the new Hosting build; with the old rules, saving bundles and creating new accounts fails.
 
-- Shared vault validation checks note and collection shape, unique identifiers, and references to existing collections. Malformed guest data is not silently overwritten; the guest can retry or explicitly reset the demo.
+- Shared vault validation checks note and collection shape, unique identifiers, and references to existing collections. Malformed guest data is not silently overwritten; the guest can retry or explicitly start over.
 - Stale editor retries are blocked after a version conflict. Copy unsaved text and reopen the note to review the latest revision before writing.
 - Guest imports recognize icon-only and star-only changes. Exact imported variants are deduplicated without overwriting existing account notes; differing metadata can intentionally create a separate variant.
 - Note icon picker, character count, context selection controls and context length display.
@@ -85,6 +89,6 @@ The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency
 
 ## Verification and limitations
 
-The Firebase storage path, document format, existing note limits and UI theme are retained; no database migration or new runtime dependency is introduced. Unit tests cover the new pure functions and validation, and the emulator script adds negative rule tests. Run `npm ci`, `npm test`, `npm run build` and the emulator command above before replacing the original project or deploying. The revision was prepared in an environment without access to the npm registry and has not been fully built or run against Firebase there.
+The Firebase storage path, document format, existing note limits and UI theme are retained; no database migration or new runtime dependency is introduced. Unit tests cover the new pure functions and validation, and the emulator script adds negative rule tests. `npm test` and `npm run build` pass for this revision; the emulator test has not been run against it. Run `npm ci`, `npm test`, `npm run build` and the emulator command above before replacing the original project or deploying.
 
 The existing single-document model deliberately keeps the application simple and compatible with existing accounts. The rules enforce ownership, revision increments and top-level shape/size bounds, but do not enforce the schema of every element of the arrays; Zod is client-side validation, not a security boundary. A future per-note document model would permit per-note rules and more granular writes, but requires a migration and compatibility testing. Vault contents are access-controlled, not end-to-end encrypted. Account deletion and data restoration are not implemented. The Firebase Spark plan can be used within its quotas; verify current service limits and configure the correct project before any deployment.

@@ -1,7 +1,7 @@
 import { connectFirestoreEmulator, getFirestore, doc, runTransaction } from "firebase/firestore/lite";
 import { z } from "zod";
 import { app, auth, emulate } from "./firebase";
-import { actionSchema, applyAction, vaultSchema, starterVault, type Action, type Vault } from "./vault";
+import { actionSchema, applyAction, vaultSchema, emptyVault, type Action, type Vault } from "./vault";
 
 const db = app && getFirestore(app);
 if (emulate && db) connectFirestoreEmulator(db, "127.0.0.1", 8080);
@@ -20,7 +20,7 @@ export async function accessVault(uid: string, change?: { version: number; actio
     const snapshot = await tx.get(ref);
     if (!snapshot.exists()) {
       if (change) throw new StaleVault("Your vault has changed. Review the latest notes.");
-      const first = { version: 1, data: starterVault() };
+      const first = { version: 1, data: emptyVault() };
       tx.set(ref, first);
       return first;
     }
@@ -29,7 +29,7 @@ export async function accessVault(uid: string, change?: { version: number; actio
     if (current.version !== change.version) throw new StaleVault("Your vault changed in another tab. Review the latest notes and try again.");
     const next = { version: current.version + 1, data: applyAction(current.data, actionSchema.parse(change.action)) };
     if (new TextEncoder().encode(JSON.stringify(next)).length > 768 * 1024) {
-      throw new Error("This vault is full. Shorten or remove a note before saving.");
+      throw new Error("This vault is full. Shorten or remove a note, or reset an edited saved context, before saving.");
     }
     tx.set(ref, next);
     return next;

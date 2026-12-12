@@ -18,7 +18,7 @@ if (emulate && auth) {
 }
 
 export async function googleSignIn() {
-  if (!auth) throw new Error("This is the local demo. Set up Firebase in .env.local to enable Google sign-in. See README.md.");
+  if (!auth) throw new Error("Google sign-in isn't set up on this copy of the site yet. Add Firebase settings to .env.local; see README.md.");
   await signInWithPopup(auth, new GoogleAuthProvider());
 }
 

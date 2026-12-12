@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BookOpen, CodeXml, FileText, History, Layers3, ListChecks, PenLine, Sparkles, UserRound, X } from "lucide-react";
 import type { Note } from "./lib/vault";
 export const noteIcons = { pen: PenLine, layers: Layers3, book: BookOpen, code: CodeXml, user: UserRound, list: ListChecks, spark: Sparkles, file: FileText, history: History };
@@ -7,11 +7,16 @@ export function Tile({ icon, color, small = false }: { icon: Note["icon"]; color
   const Icon = noteIcons[icon];
   return <span className={"tile " + color + (small ? " small" : "")}><Icon size={small ? 17 : 22} strokeWidth={1.8}/></span>;
 }
-export function Modal({ title, description, onClose, wide, children }: { title: string; description?: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+/** Open dialogs, newest last: only the top one reacts to Esc and shows action errors when dialogs are stacked. */
+const openDialogs: HTMLDialogElement[] = [];
+export function Modal({ title, description, onClose, wide, headerAction, children }: { title: string; description?: string; onClose: () => void; wide?: boolean; headerAction?: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const [error, setError] = useState("");
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const update = (event: Event) => setError((event as CustomEvent<string>).detail);
+    const update = (event: Event) => { if (ref.current && openDialogs.at(-1) === ref.current) setError((event as CustomEvent<string>).detail); };
     window.addEventListener("vault-action-error", update);
     return () => window.removeEventListener("vault-action-error", update);
   }, []);
@@ -19,16 +24,29 @@ export function Modal({ title, description, onClose, wide, children }: { title: 
     const dialog = ref.current;
     const active = document.activeElement as HTMLElement | null;
     dialog?.showModal();
+    if (dialog) openDialogs.push(dialog);
     const before = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    let leaving = false;
+    // Handle Esc for the whole page: focus can leave the dialog (e.g. when a focused button disappears),
+    // and the browser force-closes a dialog after repeated Esc presses it handles itself.
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing && openDialogs.at(-1) === dialog) { e.preventDefault(); e.stopPropagation(); closeRef.current(); } };
+    // Safety net: the dialog only closes when React removes it, so reopen it if the browser closed it anyway.
+    const reopen = () => { if (!leaving && dialog && !dialog.open) dialog.showModal(); };
+    document.addEventListener("keydown", onKey, true);
+    dialog?.addEventListener("close", reopen);
     return () => {
+      leaving = true;
+      if (dialog && openDialogs.includes(dialog)) openDialogs.splice(openDialogs.indexOf(dialog), 1);
+      document.removeEventListener("keydown", onKey, true);
+      dialog?.removeEventListener("close", reopen);
       dialog?.close();
       document.body.style.overflow = before;
       active?.focus();
     };
   }, []);
-  return <dialog ref={ref} className={"modal" + (wide ? " wide" : "")} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) {const r=e.currentTarget.getBoundingClientRect(); if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) onClose();} }}>
-    <header className="modal-head"><div><h2 id="dialog-title">{title}</h2>{description && <p>{description}</p>}</div><button type="button" className="icon close" aria-label="Close dialog" onClick={onClose}><X size={19}/></button></header>
+  return <dialog ref={ref} className={"modal" + (wide ? " wide" : "")} aria-labelledby={titleId} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) {const r=e.currentTarget.getBoundingClientRect(); if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) onClose();} }}>
+    <header className="modal-head"><div><h2 id={titleId}>{title}</h2>{description && <p>{description}</p>}</div><div className="modal-head-actions">{headerAction}<button type="button" className="icon close" aria-label="Close dialog" onClick={onClose}><X size={19}/></button></div></header>
     {error && <div className="dialog-error" role="alert">{error}</div>}
     {children}
   </dialog>;

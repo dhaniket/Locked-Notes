@@ -16,18 +16,21 @@ try {
   const createAccount = async () => (await createUserWithEmailAndPassword(auth, crypto.randomUUID() + "@example.test", "Example-test-only-123")).user;
   const alice = await createAccount();
   const start = await accessVault(alice.uid);
-  const first = start.data.notes[0];
-  const updated = await accessVault(alice.uid, { version: 1, action: { kind: "edit", id: first.id, fields: { ...first, text: "Private test edit." } } });
-  assert.equal(updated.version, 2);
+  assert.equal(start.version, 1);
+  assert.equal(start.data.notes.length, 0);
+  const created = await accessVault(alice.uid, { version: 1, action: { kind: "create", fields: { title: "Emulator note", text: "First note.", collectionId: start.data.collections[0].id, type: "Preference", icon: "pen", color: "violet" } } });
+  const first = created.data.notes[0];
+  const updated = await accessVault(alice.uid, { version: 2, action: { kind: "edit", id: first.id, fields: { ...first, text: "Private test edit." } } });
+  assert.equal(updated.version, 3);
   assert.equal((await accessVault(alice.uid)).data.notes[0].text, "Private test edit.");
-  await assert.rejects(accessVault(alice.uid, { version: 1, action: { kind: "remove", id: first.id } }), /changed in another tab/);
+  await assert.rejects(accessVault(alice.uid, { version: 2, action: { kind: "remove", id: first.id } }), /changed in another tab/);
   const aliceRef = doc(db, "vaults", alice.uid);
   const denied = error => error.code === "permission-denied";
-  await assert.rejects(setDoc(aliceRef, { ...updated, version: 4 }), denied);
-  await assert.rejects(setDoc(aliceRef, { ...updated, version: 3, unexpected: true }), denied);
-  await assert.rejects(setDoc(aliceRef, { version: 3, data: { notes: [], collections: [] } }), denied);
-  await assert.rejects(setDoc(aliceRef, { version: 3, data: { ...updated.data, bundles: "not-a-list" } }), denied);
-  const bundled = await accessVault(alice.uid, { version: 2, action: { kind: "bundle", name: "Emulator bundle", noteIds: [first.id] } });
+  await assert.rejects(setDoc(aliceRef, { ...updated, version: 5 }), denied);
+  await assert.rejects(setDoc(aliceRef, { ...updated, version: 4, unexpected: true }), denied);
+  await assert.rejects(setDoc(aliceRef, { version: 4, data: { notes: [], collections: [] } }), denied);
+  await assert.rejects(setDoc(aliceRef, { version: 4, data: { ...updated.data, bundles: "not-a-list" } }), denied);
+  const bundled = await accessVault(alice.uid, { version: 3, action: { kind: "bundle", name: "Emulator bundle", noteIds: [first.id] } });
   assert.ok(bundled.data.bundles.some(b => b.name === "Emulator bundle"));
   await assert.rejects(deleteDoc(aliceRef), denied);
   await assert.rejects(getDocs(collection(db, "vaults")), denied);
@@ -37,5 +40,5 @@ try {
   assert.equal((await accessVault(bob.uid)).version, 1);
   await assert.rejects(getDoc(aliceRef), denied);
   await assert.rejects(setDoc(aliceRef, { ...updated, version: 3 }), denied);
-  console.log("Passed: first sign-in, saved edits, bundles, stale changes, and guest/cross-account access rules.");
+  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, and guest/cross-account access rules.");
 } finally { await vite.close(); }
