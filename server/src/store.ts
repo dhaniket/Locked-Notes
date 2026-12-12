@@ -9,7 +9,8 @@ export type Snapshot = { version: number; data: Vault };
 const maxBytes = 768 * 1024;
 let db: Firestore | undefined;
 
-function firestore() {
+/** The Firestore Admin client (emulator when FIRESTORE_EMULATOR_HOST is set). */
+export function firestore() {
   db ??= getFirestore(getApps()[0] ?? initializeApp({ projectId: process.env.GCLOUD_PROJECT }));
   return db;
 }

@@ -191,6 +191,17 @@ export default function Workspace({ account }: { account: User | null }) {
       throw new Error(error instanceof DailyLimit ? error.message : deleteMessage(error, vaultGone));
     } finally { saving.current = false; setBusy(false); }
   }
+  // Account > Connected apps (AI apps connected through the MCP server). Stable, so the list loads once per opening.
+  const listApps = useCallback(async () => {
+    if (!account) return [];
+    const { listConnections } = await import("./lib/storage");
+    return listConnections(account.uid);
+  }, [account]);
+  const disconnectApp = useCallback(async (clientId: string) => {
+    if (!account) return;
+    const { disconnectApp: disconnect } = await import("./lib/storage");
+    await disconnect(account.uid, clientId);
+  }, [account]);
   /** Import from file: adds what's new from an Export vault file and returns a summary for the Account dialog. */
   async function importFile(file: File) {
     if (file.size > 4 * 1024 * 1024) throw new Error("This file is too large to be a Locked Notes export.");
@@ -258,7 +269,7 @@ export default function Workspace({ account }: { account: User | null }) {
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); navigate("handoffs"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
-    {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
+    {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} listApps={listApps} disconnectApp={disconnectApp} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}
     {message && <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss message" onClick={() => setMessage("")}><X size={15}/></button></div>}
   </div>;

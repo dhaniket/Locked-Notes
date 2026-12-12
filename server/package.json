@@ -9,9 +9,8 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file=emulator.env src/index.ts",
-    "seed": "tsx --env-file=emulator.env src/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "firebase emulators:exec --only firestore --project demo-locked-notes \"tsx --env-file=emulator.env --test tests/server.test.ts\"",
+    "test": "firebase emulators:exec --only auth,firestore --project demo-locked-notes \"tsx --env-file=emulator.env --test tests/server.test.ts\"",
     "inspect": "npx @modelcontextprotocol/inspector"
   },
   "dependencies": {

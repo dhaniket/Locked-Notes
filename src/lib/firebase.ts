@@ -3,7 +3,10 @@ import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-ch
 import { connectAuthEmulator, deleteUser, getAuth, getRedirectResult, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 
 const env = import.meta.env;
-export const emulate = env.DEV && env.VITE_USE_FIREBASE_EMULATORS === "true";
+/** Local emulators: VITE_USE_FIREBASE_EMULATORS=true, or npm run dev:emulators. */
+export const emulate = env.DEV && (env.VITE_USE_FIREBASE_EMULATORS === "true" || env.MODE === "emulators");
+/** The MCP server, which AI apps connect through (the /connect page approves a connection there). */
+export const mcpServerUrl: string = env.VITE_MCP_SERVER_URL || (emulate ? "http://127.0.0.1:8787" : "");
 const config = emulate ? {
   apiKey: "local-demo-key", authDomain: "demo-locked-notes.firebaseapp.com",
   projectId: "demo-locked-notes", appId: "local-demo-app"

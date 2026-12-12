@@ -20,5 +20,10 @@ service cloud.firestore {
       // "Delete my data": only the owner can delete their own vault.
       allow delete: if isOwner();
     }
+    // AI apps connected through the MCP server (written only by the server). The owner can see them and delete one
+    // to disconnect it (Account > Connected apps). Every other server collection has no rule, so clients can't reach it.
+    match /users/{uid}/connections/{clientId} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+    }
   }
 }

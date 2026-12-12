@@ -10,7 +10,7 @@ process.env.VITE_USE_FIREBASE_EMULATORS = "true";
 const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
 try {
   const { auth, app } = await vite.ssrLoadModule("/src/lib/firebase.ts");
-  const { accessVault, deleteVault } = await vite.ssrLoadModule("/src/lib/storage.ts");
+  const { accessVault, deleteVault, listConnections, disconnectApp } = await vite.ssrLoadModule("/src/lib/storage.ts");
   const { removeAccount } = await vite.ssrLoadModule("/src/lib/firebase.ts");
   assert.equal(app.options.projectId, "demo-locked-notes");
   const db = getFirestore(app);
@@ -43,13 +43,28 @@ try {
   await assert.rejects(setDoc(aliceRef, { ...updated, version: 3 }), denied);
   await assert.rejects(deleteDoc(aliceRef), denied);
   await assert.rejects(deleteVault(alice.uid), /sign in again/);
-  // Delete my data: Bob deletes his own vault, then his sign-in.
+  // Connected apps: only the MCP server writes them (here via the emulator's admin access); the owner may read and delete.
+  const asServer = (uid, id) => fetch("http://" + process.env.FIRESTORE_EMULATOR_HOST + "/v1/projects/demo-locked-notes/databases/(default)/documents/users/" + uid + "/connections?documentId=" + id, {
+    method: "POST", headers: { authorization: "Bearer owner", "content-type": "application/json" },
+    body: JSON.stringify({ fields: { clientId: { stringValue: id }, clientName: { stringValue: "Claude" }, redirectHost: { stringValue: "claude.ai" }, scopes: { arrayValue: { values: [{ stringValue: "notes:read" }] } }, createdAt: { integerValue: "1" }, lastUsedAt: { integerValue: "2" }, version: { integerValue: "1" } } })
+  }).then(res => assert.equal(res.status, 200));
+  await asServer(bob.uid, "app-1");
+  await asServer(alice.uid, "app-2");
+  assert.deepEqual((await listConnections(bob.uid)).map(c => c.clientName), ["Claude"]);
+  await assert.rejects(getDocs(collection(db, "users", alice.uid, "connections")), denied);
+  await assert.rejects(deleteDoc(doc(db, "users", alice.uid, "connections", "app-2")), denied);
+  await assert.rejects(setDoc(doc(db, "users", bob.uid, "connections", "fake"), { clientName: "Fake" }), denied);
+  await disconnectApp(bob.uid, "app-1");
+  assert.equal((await listConnections(bob.uid)).length, 0);
+  await asServer(bob.uid, "app-3");
+  // Delete my data: Bob deletes his own vault (disconnecting his apps), then his sign-in.
   const bobRef = doc(db, "vaults", bob.uid);
   await deleteVault(bob.uid);
   assert.equal((await getDoc(bobRef)).exists(), false);
+  assert.equal((await listConnections(bob.uid)).length, 0);
   await deleteVault(bob.uid);
   await removeAccount();
   assert.equal(auth.currentUser, null);
   await assert.rejects(getDoc(bobRef), denied);
-  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, guest/cross-account access rules, and Delete my data.");
+  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, guest/cross-account access rules, connected apps, and Delete my data.");
 } finally { await vite.close(); }

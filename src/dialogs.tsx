@@ -365,7 +365,30 @@ export function Handoff({ vault, mutate, onClose, onSaved, busy, guest, notify }
       : <div className="modal-foot">{text.trim() && <button className="text-link foot-left" type="button" disabled={busy} onClick={() => setDiscarding(true)}>Don't save</button>}<button className="button primary" disabled={busy}>{busy ? "Saving…" : "Done"}</button></div>}</form>
   </Modal>;
 }
-export function Account({ name, email, photo, ready, busy, onExport, onImport, onSignOut, onDelete, onClose }: { name: string; email?: string | null; photo?: string | null; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+type ConnectedApp = { clientId: string; clientName: string; redirectHost: string; scopes: string[]; createdAt: number; lastUsedAt: number };
+const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** Account > Connected apps: AI apps connected through the MCP server, each with Disconnect. */
+function ConnectedApps({ listApps, disconnect }: { listApps: () => Promise<ConnectedApp[]>; disconnect: (clientId: string) => Promise<void> }) {
+  const [apps, setApps] = useState<ConnectedApp[] | null>(null);
+  const [error, setError] = useState("");
+  const [removing, setRemoving] = useState("");
+  useEffect(() => { listApps().then(setApps).catch(() => setError("Connected apps couldn't be loaded.")); }, [listApps]);
+  async function remove(app: ConnectedApp) {
+    setRemoving(app.clientId); setError("");
+    try { await disconnect(app.clientId); setApps(list => (list ?? []).filter(a => a.clientId !== app.clientId)); }
+    catch { setError("Disconnecting failed. Please try again."); }
+    finally { setRemoving(""); }
+  }
+  const perms = (app: ConnectedApp) => ["read", ...(app.scopes.includes("notes:write") ? ["create and edit"] : []), ...(app.scopes.includes("private:read") ? ["private details"] : [])].join(", ");
+  return <section className="connected-apps"><h3>Connected apps</h3>
+    {error && <p className="delete-error" role="alert">{error}</p>}
+    {apps === null ? !error && <p>Loading…</p> : !apps.length ? <p>No AI apps are connected. Connect Locked Notes from Claude or ChatGPT to use your notes in their chats.</p>
+      : <ul>{apps.map(app => <li key={app.clientId}><div><strong>{app.clientName}</strong><small>{app.redirectHost} · can {perms(app)} · connected {shortDate(app.createdAt)}, last used {shortDate(app.lastUsedAt)}</small></div><button className="button ghost" disabled={removing === app.clientId} onClick={() => void remove(app)}>{removing === app.clientId ? "Disconnecting…" : "Disconnect"}</button></li>)}</ul>}
+  </section>;
+}
+
+export function Account({ name, email, photo, ready, busy, onExport, onImport, listApps, disconnectApp, onSignOut, onDelete, onClose }: { name: string; email?: string | null; photo?: string | null; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; listApps: () => Promise<ConnectedApp[]>; disconnectApp: (clientId: string) => Promise<void>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState("");
   const [importError, setImportError] = useState("");
@@ -396,6 +419,7 @@ export function Account({ name, email, photo, ready, busy, onExport, onImport, o
       <div className="account-files"><button className="button secondary" disabled={!ready || busy} onClick={onExport}><Download size={15}/>Export vault</button><button className="button secondary" disabled={!ready || busy} onClick={() => fileRef.current?.click()}><Upload size={15}/>Import from file</button><input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => void pick(e.target.files?.[0])}/></div>
       {imported && <p className="import-result" role="status"><Check size={15}/>{imported}</p>}
       {importError && <p className="delete-error" role="alert">{importError}</p>}
+      <ConnectedApps listApps={listApps} disconnect={disconnectApp}/>
       {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections and saved contexts, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
       : <form className="delete-account confirming" onSubmit={e => { e.preventDefault(); void remove(); }}>
         <h3>Delete everything?</h3>

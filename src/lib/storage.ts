@@ -1,4 +1,4 @@
-import { connectFirestoreEmulator, getFirestore, doc, deleteDoc, runTransaction } from "firebase/firestore/lite";
+import { connectFirestoreEmulator, getFirestore, collection, doc, deleteDoc, getDocs, runTransaction } from "firebase/firestore/lite";
 import { z } from "zod";
 import { app, auth, emulate } from "./firebase";
 import { actionSchema, applyAction, vaultSchema, emptyVault, type Action, type Vault } from "./vault";
@@ -43,8 +43,24 @@ export async function accessVault(uid: string, change?: { version: number; actio
   }).catch(quota);
 }
 
-/** Permanently deletes the signed-in person's vault (notes, collections and saved contexts). */
+/** Permanently deletes the signed-in person's vault (notes, collections and saved contexts) and disconnects their AI apps. */
 export async function deleteVault(uid: string) {
   if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  for (const app of await listConnections(uid)) await disconnectApp(uid, app.clientId);
   await deleteDoc(doc(db, "vaults", uid)).catch(quota);
+}
+
+/** An AI app connected through the MCP server (users/{uid}/connections/{clientId}). */
+export type Connection = { clientId: string; clientName: string; redirectHost: string; scopes: string[]; createdAt: number; lastUsedAt: number };
+
+export async function listConnections(uid: string): Promise<Connection[]> {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  const snapshot = await getDocs(collection(db, "users", uid, "connections")).catch(quota);
+  return snapshot.docs.map(d => d.data() as Connection).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+}
+
+/** Disconnects an AI app at once: its tokens stop working. */
+export async function disconnectApp(uid: string, clientId: string) {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  await deleteDoc(doc(db, "users", uid, "connections", clientId)).catch(quota);
 }

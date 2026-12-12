@@ -10,7 +10,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --experimental-strip-types --test tests/vault.test.mjs"
+    "test": "node --experimental-strip-types --test tests/vault.test.mjs",
+    "dev:emulators": "vite --host 127.0.0.1 --mode emulators"
   },
   "dependencies": {
     "firebase": "13.4.0",

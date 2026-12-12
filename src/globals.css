@@ -158,3 +158,36 @@ button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:
 .label-short{display:none}
 @media(max-width:560px){.signin .label-long{display:none}.signin .label-short{display:inline}}
 .top-avatar{width:22px;height:22px;margin-left:-4px;border-radius:50%;overflow:hidden;display:grid;place-items:center;flex:none;color:#7b56b7;background:#efe9f9}
+/* /connect: approving an AI app */
+.connect-page{min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(circle at 20% 10%,#efe7fb 0,transparent 45%),#f9f9fc}
+.connect-card{width:min(520px,100%);background:#fff;border:1px solid #ddd6e6;border-radius:18px;padding:28px 28px 22px;box-shadow:0 20px 60px #30204318;display:grid;gap:14px}
+.connect-brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:17px}
+.connect-card h1{font-size:24px;font-weight:650;letter-spacing:-.8px;line-height:1.25;overflow-wrap:anywhere}
+.connect-card p{font-size:14px;line-height:1.6;color:#4f4859}
+.connect-muted{color:var(--muted)!important}
+.connect-who{font-size:13px!important}
+.connect-wide{justify-self:start}
+.connect-perms{border:0;padding:0;margin:0;display:grid;gap:9px}
+.connect-perms legend{font-size:13px;font-weight:620;margin-bottom:9px}
+.perm{display:flex;gap:11px;align-items:flex-start;border:1px solid #e6e0ee;border-radius:11px;padding:12px 13px;cursor:pointer}
+.perm input{accent-color:var(--accent);width:16px;height:16px;margin-top:3px;flex:none}
+.perm>span{display:flex;gap:9px;align-items:flex-start}
+.perm>span>svg{margin-top:2px;flex:none;color:#7b56b7}
+.perm strong{display:block;font-size:14px;font-weight:620}
+.perm small{display:block;font-size:12px;color:#796f86;line-height:1.5;margin-top:2px}
+.perm.locked{cursor:default;background:#faf8fd}
+.perm.warn{border-color:#e8c9cf;background:#fdf6f7}
+.perm.warn>span>svg{color:#a3404f}
+.connect-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}
+.connect-error{color:#a3404f!important;font-weight:600}
+.connect-done{display:flex;align-items:center;gap:8px;color:#2f6b4f!important;font-weight:600}
+.connect-foot{display:flex;align-items:center;gap:7px;font-size:12px!important;color:#7d7489!important;border-top:1px solid var(--line);padding-top:12px}
+/* Account > Connected apps */
+.connected-apps{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:8px}
+.connected-apps ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.connected-apps li{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e6e0ee;border-radius:10px;padding:10px 12px}
+.connected-apps li>div{min-width:0}
+.connected-apps li strong{display:block;font-size:14px;overflow-wrap:anywhere}
+.connected-apps li small{display:block;font-size:12px;color:#796f86;line-height:1.5;overflow-wrap:anywhere}
+.connected-apps li .button{flex:none}
+@media(max-width:560px){.connect-card{padding:22px 18px 18px}.connected-apps li{flex-direction:column;align-items:stretch}}
