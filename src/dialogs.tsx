@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, Package, PenLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { blank, colors, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, defaultSessionTitle, formatContext, handoffPrompt, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
 import { copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 export type Mutate = (action: Action) => Promise<boolean>;
@@ -326,6 +326,38 @@ export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, bu
       : <div className="modal-foot">{text.trim() && <button className="text-link foot-left" type="button" disabled={busy} onClick={() => setDiscarding(true)}>Don't save</button>}<button className="button primary" disabled={busy}>{busy ? "Saving…" : "Done"}</button></div>}</form>
   </Modal>;
 }
+export function Account({ name, ready, busy, onExport, onSignOut, onDelete, onClose }: { name: string; ready: boolean; busy: boolean; onExport: () => void; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const confirmed = typed.trim() === "DELETE";
+  async function remove() {
+    if (!confirmed || working) return;
+    setError(""); setWorking(true);
+    try { await onDelete(); }
+    catch (err) { setError(err instanceof Error ? err.message : "Deletion didn't finish. Please try again."); setWorking(false); }
+  }
+  const cancel = () => { setConfirming(false); setTyped(""); setError(""); };
+  return <Modal title="Your account" description={name} onClose={() => { if (!working) onClose(); }}>
+    <div className="guide">
+      <p>Your notes are saved in your private workspace. Sign in with the same Google account to access them on another device.</p>
+      <p>Export a JSON copy of your vault for portability. This file contains your notes in readable text; keep it private.</p>
+      <button className="button secondary" disabled={!ready || busy} onClick={onExport}>Export vault</button>
+      {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections and saved contexts, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
+      : <form className="delete-account confirming" onSubmit={e => { e.preventDefault(); void remove(); }}>
+        <h3>Delete everything?</h3>
+        <p>This permanently deletes all your notes, collections and saved contexts, and removes your Locked Notes sign-in. It can't be undone. Export your vault first if you want a copy.</p>
+        <label>Type DELETE to confirm<input value={typed} onChange={e => setTyped(e.target.value)} autoFocus autoComplete="off" spellCheck={false} disabled={working}/></label>
+        <p className="form-tip"><LockKeyhole size={16}/>Google will ask you to confirm it's you.</p>
+        {error && <p className="delete-error" role="alert">{error}</p>}
+        <div className="delete-actions"><button type="button" className="button ghost" disabled={working} onClick={cancel}>Cancel</button><button type="submit" className="button danger" disabled={!confirmed || working}>{working ? "Deleting…" : "Delete permanently"}</button></div>
+      </form>}
+    </div>
+    <div className="modal-foot"><button className="button ghost" disabled={busy} onClick={onSignOut}><LogOut size={16}/>Sign out</button></div>
+  </Modal>;
+}
+
 export function Guide({ onClose }: { onClose: () => void }) {
   return <Modal title="Using Locked Notes" description="Carry the details that matter into your next AI chat." onClose={onClose}>
   <div className="guide">

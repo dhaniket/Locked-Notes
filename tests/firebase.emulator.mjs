@@ -10,7 +10,8 @@ process.env.VITE_USE_FIREBASE_EMULATORS = "true";
 const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
 try {
   const { auth, app } = await vite.ssrLoadModule("/src/lib/firebase.ts");
-  const { accessVault } = await vite.ssrLoadModule("/src/lib/storage.ts");
+  const { accessVault, deleteVault } = await vite.ssrLoadModule("/src/lib/storage.ts");
+  const { removeAccount } = await vite.ssrLoadModule("/src/lib/firebase.ts");
   assert.equal(app.options.projectId, "demo-locked-notes");
   const db = getFirestore(app);
   const createAccount = async () => (await createUserWithEmailAndPassword(auth, crypto.randomUUID() + "@example.test", "Example-test-only-123")).user;
@@ -32,13 +33,23 @@ try {
   await assert.rejects(setDoc(aliceRef, { version: 4, data: { ...updated.data, bundles: "not-a-list" } }), denied);
   const bundled = await accessVault(alice.uid, { version: 3, action: { kind: "bundle", name: "Emulator bundle", noteIds: [first.id] } });
   assert.ok(bundled.data.bundles.some(b => b.name === "Emulator bundle"));
-  await assert.rejects(deleteDoc(aliceRef), denied);
   await assert.rejects(getDocs(collection(db, "vaults")), denied);
   await signOut(auth);
   await assert.rejects(getDoc(aliceRef), denied);
+  await assert.rejects(deleteDoc(aliceRef), denied);
   const bob = await createAccount();
   assert.equal((await accessVault(bob.uid)).version, 1);
   await assert.rejects(getDoc(aliceRef), denied);
   await assert.rejects(setDoc(aliceRef, { ...updated, version: 3 }), denied);
-  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, and guest/cross-account access rules.");
+  await assert.rejects(deleteDoc(aliceRef), denied);
+  await assert.rejects(deleteVault(alice.uid), /sign in again/);
+  // Delete my data: Bob deletes his own vault, then his sign-in.
+  const bobRef = doc(db, "vaults", bob.uid);
+  await deleteVault(bob.uid);
+  assert.equal((await getDoc(bobRef)).exists(), false);
+  await deleteVault(bob.uid);
+  await removeAccount();
+  assert.equal(auth.currentUser, null);
+  await assert.rejects(getDoc(bobRef), denied);
+  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, guest/cross-account access rules, and Delete my data.");
 } finally { await vite.close(); }

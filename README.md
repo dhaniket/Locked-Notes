@@ -36,7 +36,7 @@ For simulated Google sign-in and private account testing on your laptop, use Jav
 - Put `VITE_USE_FIREBASE_EMULATORS=true` in `.env.local`. This uses the fixed demo project ID and local ports. The development app ignores any cloud project identifiers in this mode.
 - In terminal 1, run `firebase emulators:start --only "auth,firestore" --project demo-locked-notes`.
 - In terminal 2, run `npm run dev`. Open the local URL and use the simulated provider.
-- To run the integration check, stop the manual emulators first. Run `firebase emulators:exec --only "auth,firestore" --project demo-locked-notes "node tests/firebase.emulator.mjs"`. This test creates synthetic users and checks access rules.
+- To run the integration check, stop the manual emulators first. Run `firebase emulators:exec --only "auth,firestore" --project demo-locked-notes "node tests/firebase.emulator.mjs"`. This test creates synthetic users and checks access rules, including Delete my data.
 
 ## Checks and build
 
@@ -54,7 +54,7 @@ The build type-checks the source and writes the Firebase Hosting files to `dist/
 | --- | --- |
 | Frontend | React + TypeScript built with Vite. Main screens and styles live in `src/workspace.tsx`, `src/dialogs.tsx` and `src/globals.css`. |
 | Identity | Firebase Authentication with the Google provider. Account changes remount the workspace under the new UID. |
-| Private notes | Firestore stores one versioned document at `vaults/{uid}` containing notes, collections and optional bundles. Security rules allow individual document reads and writes only by its owner. Collection-wide reads are disabled. |
+| Private notes | Firestore stores one versioned document at `vaults/{uid}` containing notes, collections and optional bundles. Security rules allow individual document reads, writes and deletion only by its owner. Collection-wide reads are disabled. |
 | Consistency | Transactions initialize a new vault and compare revisions on saves. A stale edit reloads the latest data and lets the user review before retrying. |
 | Scope | A personal vault is limited to 500 notes, 100 collections, 50 saved contexts and a conservative 768 KiB serialized write budget. Edited previews saved with contexts count toward that budget. A larger or collaborative product would benefit from separate note documents. |
 | Portability | `src/lib/vault.ts` contains note validation, edits, guest import, templates, context formatting, preview-edit merging and private-detail hiding independently of Firebase. |
@@ -78,17 +78,18 @@ The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency
 - **Private details:** wrap text in `[[ ]]` (or use Mark as private) to copy it as `[PRIVATE]`, or `[[LABEL: text]]` to copy it as `[LABEL]`. The builder hides them by default; with Hide ticked they stay hidden in preview edits too, including a value changed while they were shown.
 - **Onboarding:** guests and new accounts start with an empty vault in one **General** collection, with fill-in-the-blank templates (templates belong to Personal, Work or Learning and are offered where those collections exist; General offers all). A guest's notes stay in the browser tab and can be imported after signing in.
 - **Safer editing:** the note editor, Chat handoff and builder ask before discarding unsaved changes, inside the site rather than with a browser prompt. Esc closes only the top dialog. A note editor refuses to save over a newer version of the note.
-- **Deployment note:** saved contexts are an optional `bundles` list in `vaults/{uid}`; each may also carry an optional `target` and `edit`. Publish the updated `firestore.rules` together with the new Hosting build; with the old rules, saving bundles and creating new accounts fails.
+- **Deployment note:** saved contexts are an optional `bundles` list in `vaults/{uid}`; each may also carry an optional `target` and `edit`. Publish the updated `firestore.rules` together with the new Hosting build; with the old rules, saving bundles and creating new accounts fails. Delete my data also needs the current rules, which let owners delete their own vault; run `firebase deploy --only firestore:rules`.
 
 - Shared vault validation checks note and collection shape, unique identifiers, and references to existing collections. Malformed guest data is not silently overwritten; the guest can retry or explicitly start over.
 - Stale editor retries are blocked after a version conflict. Copy unsaved text and reopen the note to review the latest revision before writing.
 - Guest imports recognize icon-only and star-only changes. Exact imported variants are deduplicated without overwriting existing account notes; differing metadata can intentionally create a separate variant.
 - Note icon picker, character count, context selection controls and context length display.
 - Signed-in users can export the vault as readable JSON via Account. This is a portable snapshot, not an automatic restore feature. Keep the export private.
+- **Delete my data** (Account): type DELETE and confirm with Google; the vault document is deleted, then the Firebase sign-in, and the page returns to the guest workspace. It can't be undone.
 - Hosting adds basic anti-framing, MIME-sniffing and referrer headers without changing Google popup authentication configuration.
 
 ## Verification and limitations
 
-The Firebase storage path, document format, existing note limits and UI theme are retained; no database migration or new runtime dependency is introduced. Unit tests cover the new pure functions and validation, and the emulator script adds negative rule tests. `npm test` and `npm run build` pass for this revision; the emulator test has not been run against it. Run `npm ci`, `npm test`, `npm run build` and the emulator command above before replacing the original project or deploying.
+The Firebase storage path, document format, existing note limits and UI theme are retained; no database migration or new runtime dependency is introduced. Unit tests cover the new pure functions and validation, and the emulator script adds negative rule tests. `npm test`, `npm run build` and the emulator test pass for this revision. Run `npm ci`, `npm test`, `npm run build` and the emulator command above before replacing the original project or deploying.
 
 The existing single-document model deliberately keeps the application simple and compatible with existing accounts. The rules enforce ownership, revision increments and top-level shape/size bounds, but do not enforce the schema of every element of the arrays; Zod is client-side validation, not a security boundary. A future per-note document model would permit per-note rules and more granular writes, but requires a migration and compatibility testing. Vault contents are access-controlled, not end-to-end encrypted. Account deletion and data restoration are not implemented. The Firebase Spark plan can be used within its quotas; verify current service limits and configure the correct project before any deployment.

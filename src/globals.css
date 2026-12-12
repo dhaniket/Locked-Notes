@@ -121,3 +121,11 @@ main>.library:first-child{margin-top:4px}
 .save-as>span:first-child{margin-right:0}
 .save-as input{flex:1;min-width:160px;border:1px solid #dcd7e5;border-radius:7px;padding:8px 10px;font:inherit;font-size:14px;color:#383342;background:#fff}
 .save-as small{color:#a3404f;font-size:12px}
+.delete-account{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:10px;justify-items:start}
+.delete-account p:not(.form-tip){margin-top:0}
+.delete-account.confirming{background:#fdf5f6;border:1px solid #f0dde1;border-radius:11px;padding:16px}
+.delete-account.confirming h3{color:#8f3443}
+.delete-account label{display:grid;gap:6px;font-size:13px;font-weight:600;width:100%}
+.delete-account input{width:100%;border:1px solid #dcd7e5;border-radius:7px;padding:9px 11px;background:#fff;font:inherit;font-size:14px;font-weight:400;color:#383342;letter-spacing:.5px}
+.delete-error{color:#a3404f;font-size:13px;font-weight:600}
+.delete-actions{display:flex;justify-content:flex-end;gap:9px;width:100%}

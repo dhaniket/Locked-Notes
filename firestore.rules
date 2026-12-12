@@ -17,6 +17,8 @@ service cloud.firestore {
       allow get: if isOwner();
       allow create: if isOwner() && validVault() && request.resource.data.version == 1;
       allow update: if isOwner() && validVault() && request.resource.data.version == resource.data.version + 1;
+      // "Delete my data": only the owner can delete their own vault.
+      allow delete: if isOwner();
     }
   }
 }

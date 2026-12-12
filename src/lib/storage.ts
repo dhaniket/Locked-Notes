@@ -1,4 +1,4 @@
-import { connectFirestoreEmulator, getFirestore, doc, runTransaction } from "firebase/firestore/lite";
+import { connectFirestoreEmulator, getFirestore, doc, deleteDoc, runTransaction } from "firebase/firestore/lite";
 import { z } from "zod";
 import { app, auth, emulate } from "./firebase";
 import { actionSchema, applyAction, vaultSchema, emptyVault, type Action, type Vault } from "./vault";
@@ -15,6 +15,10 @@ export class StaleVault extends Error {}
 export class DailyLimit extends Error {}
 const dailyLimitMessage = "Locked Notes has reached its free daily limit, so your vault can't be opened or saved right now. Your notes are safe. Please come back tomorrow.";
 export type Snapshot = { version: number; data: Vault };
+const quota = (error: unknown): never => {
+  if ((error as { code?: string })?.code === "resource-exhausted") throw new DailyLimit(dailyLimitMessage);
+  throw error;
+};
 
 export async function accessVault(uid: string, change?: { version: number; action: Action }): Promise<Snapshot> {
   if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again to open your vault.");
@@ -36,8 +40,11 @@ export async function accessVault(uid: string, change?: { version: number; actio
     }
     tx.set(ref, next);
     return next;
-  }).catch(error => {
-    if ((error as { code?: string })?.code === "resource-exhausted") throw new DailyLimit(dailyLimitMessage);
-    throw error;
-  });
+  }).catch(quota);
+}
+
+/** Permanently deletes the signed-in person's vault (notes, collections and saved contexts). */
+export async function deleteVault(uid: string) {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  await deleteDoc(doc(db, "vaults", uid)).catch(quota);
 }

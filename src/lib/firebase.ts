@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
-import { connectAuthEmulator, getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth";
+import { connectAuthEmulator, deleteUser, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
 
 const env = import.meta.env;
 export const emulate = env.DEV && env.VITE_USE_FIREBASE_EMULATORS === "true";
@@ -32,4 +32,16 @@ export async function googleSignIn() {
 
 export async function logOut() {
   if (auth) await signOut(auth);
+}
+
+/** Google confirms it's really this person; Firebase only deletes an account after a recent sign-in. */
+export async function confirmWithGoogle() {
+  if (!auth?.currentUser) throw new Error("Please sign in again.");
+  await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider());
+}
+
+/** Removes the person's Locked Notes sign-in. Delete their vault first. */
+export async function removeAccount() {
+  if (!auth?.currentUser) throw new Error("Please sign in again.");
+  await deleteUser(auth.currentUser);
 }

@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
 import { actionSchema, applyAction, countPrivate, typeLabels, editedDemoNotes, emptyVault, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
-import { Builder, Editor, Guide, Handoff, NewCollection } from "./dialogs";
+import { Account, Builder, Editor, Guide, Handoff, NewCollection } from "./dialogs";
 import { copyText, Modal, Tile } from "./ui";
 
 import type { User } from "firebase/auth";
-import { googleSignIn, logOut } from "./lib/firebase";
+import { confirmWithGoogle, googleSignIn, logOut, removeAccount } from "./lib/firebase";
 
 type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "handoff" | "collection" | "guide" | "account" | "manual" };
 const sessionKey = "locked-notes.demo.v1";
+const deletedKey = "locked-notes.deleted";
+function deleteMessage(error: unknown, vaultGone: boolean) {
+  const code = (error as { code?: string })?.code;
+  if (vaultGone) return "Your notes were deleted, but your sign-in couldn't be removed. Select Delete permanently again to finish.";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request" || code === "auth/user-cancelled") return "The Google window was closed. Nothing was deleted.";
+  if (code === "auth/user-mismatch") return "That was a different Google account. Choose the account you're signed in with. Nothing was deleted.";
+  if (code === "auth/popup-blocked") return "Your browser blocked the Google window. Allow pop-ups for this site and try again. Nothing was deleted.";
+  if (error instanceof Error && error.name !== "FirebaseError" && error.message) return error.message + " Nothing was deleted.";
+  return "Deletion didn't finish. Nothing was deleted. Please try again.";
+}
 const navLabels: Record<string,string> = { overview: "Overview" };
 const filterLabels = { Preference: "Preferences", Context: "Background", Instruction: "Instructions", Session: "Handoffs" };
 
@@ -64,13 +74,14 @@ export default function Workspace({ account }: { account: User | null }) {
         try { s = sessionStorage.getItem(sessionKey); } catch { /* A read-only sample remains usable if browser storage is blocked. */ }
         if (s) saved = vaultSchema.parse(JSON.parse(s));
         setVault(saved);
+        try { if (sessionStorage.getItem(deletedKey)) { sessionStorage.removeItem(deletedKey); notify("Your account and all your notes were deleted."); } } catch {}
       }
       setReady(true);
     } catch (error) {
       const { DailyLimit } = await import("./lib/storage");
       setLoadError(error instanceof DailyLimit ? error.message : "Your workspace could not be loaded. Your saved data has not been replaced."); setReady(false);
     }
-  }, [account]);
+  }, [account, notify]);
   useEffect(() => {
     void load();
     if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut("⌘ K");
@@ -145,6 +156,24 @@ export default function Workspace({ account }: { account: User | null }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("Vault exported. Keep the file private.");
   }
+  /** Delete my data: Google confirms it's you, then the vault is deleted, then the sign-in. The page then shows the guest workspace. */
+  async function deleteEverything() {
+    if (!account) throw new Error("Please sign in again.");
+    let vaultGone = false;
+    saving.current = true; setBusy(true);
+    try {
+      await confirmWithGoogle();
+      const { deleteVault } = await import("./lib/storage");
+      await deleteVault(account.uid);
+      vaultGone = true;
+      try { sessionStorage.setItem(deletedKey, "yes"); } catch {}
+      await removeAccount();
+    } catch (error) {
+      try { sessionStorage.removeItem(deletedKey); } catch {}
+      const { DailyLimit } = await import("./lib/storage");
+      throw new Error(error instanceof DailyLimit ? error.message : deleteMessage(error, vaultGone));
+    } finally { saving.current = false; setBusy(false); }
+  }
   const signInLink = <button className="button signin" onClick={async () => {
     try {
       try { sessionStorage.setItem(sessionKey + ".handoff", "yes"); } catch {}
@@ -198,7 +227,7 @@ export default function Workspace({ account }: { account: User | null }) {
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} initialCollection={currentCollection?.id || vault.collections[0].id} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); setNav("overview"); setQuery(""); setFilter("Session"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
-    {popup?.kind === "account" && <Modal title="Your account" description={user || label} onClose={close}><div className="guide"><p>Your notes are saved in your private workspace. Sign in with the same Google account to access them on another device.</p><p>Export a JSON copy of your vault for portability. This file contains your notes in readable text; keep it private.</p><button className="button secondary" disabled={!ready || busy} onClick={downloadBackup}>Export vault</button></div><div className="modal-foot"><button className="button ghost" disabled={busy} onClick={() => logOut().catch(() => { close(); notify("Sign-out failed. Please try again."); })}><LogOut size={16}/>Sign out</button></div></Modal>}
+    {popup?.kind === "account" && <Account name={user || label} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={() => logOut().catch(() => { close(); notify("Sign-out failed. Please try again."); })} onDelete={deleteEverything} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}
     {message && <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss message" onClick={() => setMessage("")}><X size={15}/></button></div>}
   </div>;
