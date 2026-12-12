@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
+import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, handoffLimit, handoffTitle, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
 
 test("note edits, stars and deletes affect only the chosen note", () => {
   const start = starterVault();
@@ -300,6 +300,50 @@ test("collections can be renamed, and deleted with their notes moved or deleted"
   assert.equal(deleted.bundles[0].noteIds.length, 1);
   assert.equal(vaultSchema.safeParse(deleted).success, true);
   assert.throws(() => applyAction(deleted, { kind: "remove-collection", id: "general" }), /at least one collection/);
+});
+
+test("only the latest handoffs are kept, and notes changed to another type never count", () => {
+  const handoff = (i, extra = {}) => ({ ...note("Handoff " + i, "Summary " + i), type: "Session", id: "h" + i, starred: false, updatedAt: i, ...extra });
+  const kept = { ...handoff(0), type: "Context", title: "Kept forever" };
+  let vault = { ...emptyVault(), notes: [kept, ...Array.from({ length: handoffLimit }, (_, i) => handoff(i + 1)), { ...note("Me", "Hi."), id: "n1", starred: false, updatedAt: 0 }] };
+  vault = applyAction(vault, { kind: "bundle", name: "Old chat", noteIds: ["h1"] });
+  vault = applyAction(vault, { kind: "bundle", name: "Mixed", noteIds: ["h1", "n1"] });
+  assert.equal(vaultSchema.safeParse(vault).success, true);
+  const next = applyAction(vault, actionSchema.parse({ kind: "create", fields: { ...note("Newest", "Latest summary."), type: "Session" } }));
+  const left = next.notes.filter(n => n.type === "Session");
+  assert.equal(left.length, handoffLimit);
+  assert.ok(!next.notes.some(n => n.id === "h1"));
+  assert.ok(next.notes.some(n => n.title === "Newest") && next.notes.some(n => n.id === "h2"));
+  assert.ok(next.notes.some(n => n.id === "h0" && n.title === "Kept forever") && next.notes.some(n => n.id === "n1"));
+  assert.deepEqual(next.bundles.map(b => [b.name, b.noteIds]), [["Mixed", ["n1"]]]);
+  // Editing a non-handoff or importing never removes handoffs.
+  assert.equal(applyAction(vault, { kind: "edit", id: "n1", fields: note("Me", "Hello.") }).notes.length, vault.notes.length);
+  const imported = mergeVault(vault, { ...emptyVault(), notes: [handoff(99, { id: "x", text: "Imported." })] }).vault;
+  assert.equal(imported.notes.filter(n => n.type === "Session").length, handoffLimit + 1);
+  // Turning a note into a handoff counts as saving one.
+  assert.equal(applyAction(vault, { kind: "edit", id: "n1", fields: { ...note("Me", "Hi."), type: "Session" } }).notes.filter(n => n.type === "Session").length, handoffLimit);
+});
+
+test("deleting a collection never deletes handoffs stored with it", () => {
+  let vault = applyAction(emptyVault(), { kind: "collection", name: "Work", color: "blue" });
+  const work = vault.collections.at(-1).id;
+  vault = applyAction(vault, { kind: "create", fields: note("Role", "Backend.", work) });
+  vault = applyAction(vault, { kind: "create", fields: { ...note("Chat", "Summary.", work), type: "Session" } });
+  const deleted = applyAction(vault, { kind: "remove-collection", id: work });
+  assert.deepEqual(deleted.notes.map(n => [n.title, n.collectionId]), [["Chat", "general"]]);
+  assert.equal(vaultSchema.safeParse(deleted).success, true);
+});
+
+test("an unnamed handoff is titled from its Goal, or else the date and time", () => {
+  const when = new Date(2026, 11, 13, 14, 32);
+  assert.equal(handoffTitle("## Goal\nPlan the MCP server for Locked Notes.\n\n## Decisions made\n- TypeScript", when), "Plan the MCP server for Locked Notes");
+  assert.equal(handoffTitle("**Goal:** Fix the login bug\n**Next steps:** test", when), "Fix the login bug");
+  assert.equal(handoffTitle("1. Goals - Learn dynamic programming", when), "Learn dynamic programming");
+  assert.equal(handoffTitle("Goal\n\n- Ship the handoff section", when), "Ship the handoff section");
+  const long = handoffTitle("Goal: " + "build a very detailed plan ".repeat(10), when);
+  assert.ok(long.length <= 81 && long.endsWith("…"));
+  assert.match(handoffTitle("Please write a handoff summary of this conversation.", when), /^Handoff, .*2026, .*32/);
+  assert.match(handoffTitle("Goal:\n", when), /^Handoff, /);
 });
 
 test("templates are valid notes once their blanks are filled in", () => {

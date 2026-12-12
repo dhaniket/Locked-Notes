@@ -115,6 +115,20 @@ export function starterVault(): Vault {
   })) };
 }
 
+/** Handoffs live in their own section, not in collections. Only the latest ones are kept so they can't fill the vault. */
+export const handoffLimit = 10;
+
+/** Keeps the handoffLimit most recently saved handoffs and deletes older ones (and removes them from saved contexts).
+    Notes whose type was changed away from Handoff are never counted. Runs when a handoff is saved, not on import. */
+function trimHandoffs(state: Vault): Vault {
+  const handoffs = state.notes.filter(n => n.type === "Session").sort((a, b) => b.updatedAt - a.updatedAt);
+  if (handoffs.length <= handoffLimit) return state;
+  const gone = new Set(handoffs.slice(handoffLimit).map(n => n.id));
+  const next: Vault = { ...state, notes: state.notes.filter(n => !gone.has(n.id)) };
+  if (state.bundles) next.bundles = state.bundles.map(b => ({ ...b, noteIds: b.noteIds.filter(id => !gone.has(id)) })).filter(b => b.noteIds.length);
+  return next;
+}
+
 export function applyAction(state: Vault, action: Action): Vault {
   if (action.kind === "merge") return mergeVault(state, action.data).vault;
   if (action.kind === "collection") {
@@ -131,6 +145,9 @@ export function applyAction(state: Vault, action: Action): Vault {
     if (!state.collections.some(c => c.id === action.id)) throw new Error("This collection is no longer in your vault.");
     if (state.collections.length <= 1) throw new Error("Your vault needs at least one collection.");
     const collections = state.collections.filter(c => c.id !== action.id);
+    // Handoffs aren't shown in collections, so deleting a collection never deletes them; they're stored with another one.
+    const keep = action.moveTo && collections.some(c => c.id === action.moveTo) ? action.moveTo : collections[0].id;
+    state = { ...state, notes: state.notes.map(n => n.collectionId === action.id && n.type === "Session" ? { ...n, collectionId: keep } : n) };
     if (action.moveTo !== undefined) {
       if (action.moveTo === action.id || !collections.some(c => c.id === action.moveTo)) throw new Error("Choose another collection for these notes.");
       return { ...state, collections, notes: state.notes.map(n => n.collectionId === action.id ? { ...n, collectionId: action.moveTo! } : n) };
@@ -166,7 +183,8 @@ export function applyAction(state: Vault, action: Action): Vault {
   }
   if (action.kind === "create") {
     if (state.notes.length >= 500) throw new Error("Your vault has reached its limit of 500 notes.");
-    return { ...state, notes: [{ ...action.fields, id: crypto.randomUUID(), starred: false, updatedAt: Date.now() }, ...state.notes] };
+    const created = { ...state, notes: [{ ...action.fields, id: crypto.randomUUID(), starred: false, updatedAt: Date.now() }, ...state.notes] };
+    return action.fields.type === "Session" ? trimHandoffs(created) : created;
   }
   if (!state.notes.some(n => n.id === action.id)) throw new Error("This note is no longer in your vault.");
   if (action.kind === "remove") {
@@ -175,8 +193,9 @@ export function applyAction(state: Vault, action: Action): Vault {
     if (state.bundles) next.bundles = state.bundles.map(b => ({ ...b, noteIds: b.noteIds.filter(id => id !== action.id) })).filter(b => b.noteIds.length);
     return next;
   }
-  return { ...state, notes: state.notes.map(n => n.id !== action.id ? n : action.kind === "star"
+  const changed = { ...state, notes: state.notes.map(n => n.id !== action.id ? n : action.kind === "star"
     ? { ...n, starred: action.starred } : { ...n, ...action.fields, updatedAt: Date.now() }) };
+  return action.kind === "edit" && action.fields.type === "Session" ? trimHandoffs(changed) : changed;
 }
 
 export function exportVault(vault: Vault, now = new Date()): string {
@@ -191,8 +210,25 @@ export function mergeSelection(ids: string[], visibleIds: string[], select: bool
 /** Prompt to paste into a long chat so the assistant writes a summary that can be saved as a Session note. */
 export const handoffPrompt = "Please write a handoff summary of this conversation so I can continue it in a new chat. Use these headings: Goal, Decisions made, Current state, Open questions, Next steps. Include the facts, names, file names and code details needed to carry on. Keep it concise and leave out small talk.";
 
+/** "Handoff, 13 Dec 2026, 14:32": the fallback title when a summary has no Goal line. */
 export function defaultSessionTitle(now = new Date()) {
-  return "Handoff, " + now.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return "Handoff, " + now.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) + ", " + now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** A title for a handoff the person didn't name: the summary's Goal (the handoff prompt asks for one), else the date and time. */
+export function handoffTitle(summary: string, now = new Date()) {
+  const lines = summary.split("\n");
+  const at = lines.findIndex(l => /^[\s#>*_\-\d.)]*goals?\b/i.test(l));
+  let goal = "";
+  if (at >= 0) {
+    goal = lines[at].replace(/^[\s#>*_\-\d.)]*goals?\b[\s*_]*[:\-–—]?[\s*_]*/i, "");
+    if (!goal.trim()) goal = lines.slice(at + 1).find(l => l.trim()) ?? "";
+  }
+  goal = goal.replace(/[*_`#>]/g, "").replace(/^[\s\-•\d.)]+/, "").replace(/\s+/g, " ").trim().replace(/[.:;,]+$/, "");
+  if (!goal) return defaultSessionTitle(now);
+  if (goal.length <= 80) return goal;
+  const cut = goal.slice(0, 80);
+  return cut.slice(0, cut.lastIndexOf(" ") > 40 ? cut.lastIndexOf(" ") : 80).trimEnd() + "…";
 }
 
 export function contextText(notes: Note[]) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
-import { blank, colors, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, defaultSessionTitle, formatContext, handoffPrompt, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
+import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Info, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { blank, colors, handoffLimit, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, formatContext, handoffPrompt, handoffTitle, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
 import { Avatar, copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 export type Mutate = (action: Action) => Promise<boolean>;
 /** Shown in a dialog's footer when closing would lose unsaved changes. */
@@ -72,7 +72,8 @@ export function Editor({ note, vault, initialCollection, scope, template, mutate
     if (note && note.updatedAt !== openedAt) { setLocalError("This note changed since you opened it. Copy any unsaved text, close the editor, and reopen the note before saving."); return; }
     if (!title.trim() || !text.trim()) { setLocalError("Enter a title and some note content."); return; }
     const fields: Fields = { title: title.trim(), text: text.trim(), type, collectionId, color, icon };
-    if (await mutate(note ? { kind: "edit", id: note.id, fields } : { kind: "create", fields })) { notify(guest ? "Note saved in this tab. Sign in to keep it." : "Note saved to your vault."); onClose(); }
+    const trims = fields.type === "Session" && note?.type !== "Session" && vault.notes.filter(n => n.type === "Session").length >= handoffLimit;
+    if (await mutate(note ? { kind: "edit", id: note.id, fields } : { kind: "create", fields })) { notify((guest ? "Note saved in this tab. Sign in to keep it." : "Note saved to your vault.") + (trims ? " Your oldest handoff was removed (the latest " + handoffLimit + " are kept)." : "")); onClose(); }
   }
   return <Modal title={note ? "Edit note" : "New note"} description="Save a detail you want your AI to remember." onClose={requestClose}
     headerAction={note && !deleting && <button type="button" className="button delete-context" disabled={busy} onClick={() => { setDiscarding(false); setDeleting(true); }}><Trash2 size={15}/>Delete note</button>}>
@@ -81,7 +82,7 @@ export function Editor({ note, vault, initialCollection, scope, template, mutate
       {!note && !typed && <div className="template-row"><span>Start from a template</span><div>{templatesFor(scope, vault.collections).map(t => <button type="button" key={t.key} className="template-chip" onClick={() => applyTemplate(t.key)}>{t.label}</button>)}</div></div>}
       <label>Title<input required autoFocus maxLength={100} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. How I like code reviews"/></label>
       <div className="form-row"><label>Note type<span className="select-wrap"><select value={type} onChange={e => setType(e.target.value as Note["type"])}>{types.map(t => <option key={t} value={t}>{typeLabels[t]}</option>)}</select><ChevronDown size={15}/></span></label>
-      <label>Collection<span className="select-wrap"><select value={collectionId} onChange={e => setCollection(e.target.value)}>{vault.collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={15}/></span></label></div>
+      {type !== "Session" && <label>Collection<span className="select-wrap"><select value={collectionId} onChange={e => setCollection(e.target.value)}>{vault.collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={15}/></span></label>}</div>
       <label>Note content<textarea ref={textRef} required maxLength={16000} rows={6} value={text} onChange={e => { setText(e.target.value); trackCursor(e); }} onSelect={trackCursor} placeholder="Write the context, preference, or instruction to reuse…"/>
         <span className="text-tools">{span ? <button type="button" className="text-link" onMouseDown={e => e.preventDefault()} onClick={unmarkPrivate}><Eye size={13}/>Remove private</button>
           : <button type="button" className="text-link" onMouseDown={e => e.preventDefault()} onClick={markPrivate}><EyeOff size={13}/>Mark as private</button>}<small className="field-count">{blanks > 0 && blanks + (blanks === 1 ? " blank" : " blanks") + " to fill · "}{privateCount > 0 && privateCount + " private · "}{text.length.toLocaleString()} / 16,000 characters</small></span></label>
@@ -104,7 +105,7 @@ export function CollectionDialog({ collection, vault, mutate, onClose, onDeleted
   const [color, setColor] = useState<Note["color"]>(collection?.color ?? "violet");
   const [deleting, setDeleting] = useState(false);
   const others = vault.collections.filter(c => c.id !== collection?.id);
-  const count = collection ? vault.notes.filter(n => n.collectionId === collection.id).length : 0;
+  const count = collection ? vault.notes.filter(n => n.collectionId === collection.id && n.type !== "Session").length : 0;
   const [keepNotes, setKeepNotes] = useState(true);
   const [moveTo, setMoveTo] = useState(others[0]?.id ?? "");
   const unchanged = !!collection && name.trim() === collection.name && color === collection.color;
@@ -175,7 +176,7 @@ export function Builder({ vault, initialCollection, initialIds, initialBundle, m
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
   const bundle = bundles.find(b => b.id === bundleId);
-  const notes = vault.notes.filter(n => collection === "all" || n.collectionId === collection);
+  const notes = vault.notes.filter(n => collection === "all" || (collection === "handoffs" ? n.type === "Session" : n.type !== "Session" && n.collectionId === collection));
   // In the order they were ticked, so a newly ticked note goes at the end of the preview.
   const selected = ids.map(id => vault.notes.find(n => n.id === id)).filter((n): n is Note => !!n);
   const starredIds = vault.notes.filter(n => n.starred).map(n => n.id);
@@ -296,7 +297,7 @@ export function Builder({ vault, initialCollection, initialIds, initialBundle, m
     {confirmDelete && bundle && <div className="confirm-bar" role="alert"><span>Delete “{bundle.name}”? Its notes are kept.</span><span className="foot-actions"><button className="button ghost" disabled={busy} onClick={() => setConfirmDelete(false)} autoFocus>Keep it</button><button className="button danger" disabled={busy} onClick={removeBundle}><Trash2 size={16}/>Delete</button></span></div>}
     <div className="builder-layout"><section>
     <div className="context-name"><input aria-label="Context name" placeholder="Context name, e.g. Job applications" maxLength={45} value={bundleName} onChange={e => setBundleName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveBundle(); } }}/>{status && <small className={"save-status" + (status === "Saved" ? " saved" : status === "Saving…" ? "" : " warn")} role="status">{status === "Saved" && <Check size={13}/>}{status}</small>}</div>
-    <label className="select-wrap builder-select"><select aria-label="Filter notes by collection" value={collection} onChange={e => setCollection(e.target.value)}><option value="all">All collections</option>{vault.collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={15}/></label>
+    <label className="select-wrap builder-select"><select aria-label="Filter notes by collection" value={collection} onChange={e => setCollection(e.target.value)}><option value="all">All collections</option>{vault.collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="handoffs">Handoffs</option></select><ChevronDown size={15}/></label>
     <div className="pick-actions"><button type="button" className="text-link" disabled={!notes.length} onClick={() => { setIds(prev => mergeSelection(prev, notes.map(n => n.id), true)); reset(); }}>Select visible</button><button type="button" className="text-link" disabled={!starredIds.length || starredIds.every(id => ids.includes(id))} onClick={() => { setIds(prev => mergeSelection(prev, starredIds, true)); reset(); }}>Select starred</button><button type="button" className="text-link" disabled={!ids.length} onClick={() => { setIds([]); reset(); }}>Clear all</button></div>
     {noNotes && !knownIds && <p className="quick-intro">Context is built from your notes. Add your first one.</p>}
     {adding ? <form className="quick-note" onSubmit={addNote}>
@@ -326,9 +327,8 @@ export function Builder({ vault, initialCollection, initialIds, initialBundle, m
     {noteToEdit && <Editor key={noteToEdit.id} note={noteToEdit} vault={vault} initialCollection={noteToEdit.collectionId} mutate={mutate} busy={busy} guest={guest} notify={notify} onClose={() => setNoteEditId(null)}/>}
   </Modal>;
 }
-export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, busy, guest, notify }: { vault: Vault; initialCollection: string; mutate: Mutate; onClose: () => void; onSaved: () => void; busy: boolean; guest: boolean; notify: (msg: string) => void }) {
-  const [title, setTitle] = useState(defaultSessionTitle);
-  const [collectionId, setCollection] = useState(initialCollection);
+export function Handoff({ vault, mutate, onClose, onSaved, busy, guest, notify }: { vault: Vault; mutate: Mutate; onClose: () => void; onSaved: () => void; busy: boolean; guest: boolean; notify: (msg: string) => void }) {
+  const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [copied, setCopied] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -342,8 +342,10 @@ export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, bu
   }
   async function save() {
     if (!text.trim()) { onClose(); return; }
-    const fields: Fields = { title: title.trim() || defaultSessionTitle(), text: text.trim(), type: "Session", collectionId, color: "blue", icon: "history" };
-    if (await mutate({ kind: "create", fields })) { notify(guest ? "Handoff saved in this tab. Sign in to keep it." : "Handoff saved. Find it under Handoffs."); onSaved(); }
+    // Handoffs aren't shown in a collection; one is still stored with each note.
+    const fields: Fields = { title: title.trim() || handoffTitle(text), text: text.trim(), type: "Session", collectionId: vault.collections[0].id, color: "blue", icon: "history" };
+    const trims = vault.notes.filter(n => n.type === "Session").length >= handoffLimit;
+    if (await mutate({ kind: "create", fields })) { notify((guest ? "Handoff saved in this tab. Sign in to keep it." : "Handoff saved. Find it under Handoffs.") + (trims ? " Your oldest handoff was removed (the latest " + handoffLimit + " are kept)." : "")); onSaved(); }
   }
   return <Modal title="Chat handoff" description="Your chat in Claude, ChatGPT or another AI app is getting too long? Save where it left off, then pick it up in a fresh chat." onClose={requestClose}>
     <form onSubmit={e => { e.preventDefault(); void save(); }}><div className="form-body">
@@ -354,11 +356,11 @@ export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, bu
       </section>
       <section className="handoff-step"><h3><span className="step-num">2</span>Paste the summary here</h3>
         <label>Summary<textarea maxLength={16000} rows={7} value={text} onChange={e => setText(e.target.value)} placeholder="Goal, Decisions made, Current state, Open questions, Next steps…"/><small className="field-count">{text.length.toLocaleString()} / 16,000 characters</small></label>
-        <div className="form-row"><label>Title<input maxLength={100} value={title} onChange={e => setTitle(e.target.value)} placeholder={defaultSessionTitle()}/></label>
-        <label>Collection<span className="select-wrap"><select value={collectionId} onChange={e => setCollection(e.target.value)}>{vault.collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={15}/></span></label></div>
+        <label>Title<input maxLength={100} value={title} onChange={e => setTitle(e.target.value)} placeholder={text.trim() ? handoffTitle(text) : "Taken from the summary's Goal, or the date and time"}/><small className="field-count">Leave it empty to use the summary's Goal, or describe the chat so you can find the right handoff later.</small></label>
       </section>
       {localError && <p role="alert">{localError}</p>}
-      <p className="form-tip"><History size={14}/>Your handoff saves when you close this window. Then select Build context on it to start a new chat.</p>
+      <p className="form-tip"><History size={14}/>Your handoff saves when you close this window. Find it under Handoffs and select Build context on it to start a new chat.</p>
+      <p className="form-tip"><Info size={14}/>Your {handoffLimit} latest handoffs are kept; saving more removes the oldest. To keep one permanently, open it and change its note type.</p>
     </div>{discarding ? <DiscardBar message="Discard this handoff?" onKeep={() => setDiscarding(false)} onDiscard={onClose}/>
       : <div className="modal-foot">{text.trim() && <button className="text-link foot-left" type="button" disabled={busy} onClick={() => setDiscarding(true)}>Don't save</button>}<button className="button primary" disabled={busy}>{busy ? "Saving…" : "Done"}</button></div>}</form>
   </Modal>;
@@ -416,7 +418,7 @@ export function Guide({ onClose }: { onClose: () => void }) {
     <div><span className="tile peach"><Copy size={20}/></span><section><h3>Paste into your AI chat</h3><p>Paste the copied text into ChatGPT, Claude, or another assistant. After editing a note, copy it again to bring the update into a conversation.</p></section></div>
     <div><span className="tile gold"><Package size={20}/></span><section><h3>Reuse and export</h3><p>Choose a destination to format your context for a new chat, a Claude Project, ChatGPT custom instructions, or a CLAUDE.md or AGENTS.md file. Give it a name and it saves automatically, destination included. Reopen it from Saved contexts in the sidebar.</p></section></div>
     <div><span className="tile pink"><EyeOff size={20}/></span><section><h3>Keep details private</h3><p>Select words in a note and choose Mark as private. They are copied as placeholders such as [PRIVATE] unless you choose to show them.</p></section></div>
-    <div><span className="tile blue"><History size={20}/></span><section><h3>Move a long chat to a new one</h3><p>When a chat gets too long, select Chat handoff on the home screen and paste the summary your chat writes. It saves as a Handoff note when you close the window. Select Build context on that note to start a fresh chat where you left off.</p></section></div>
+    <div><span className="tile blue"><History size={20}/></span><section><h3>Move a long chat to a new one</h3><p>When a chat gets too long, select Chat handoff on the home screen and paste the summary your chat writes. It saves when you close the window and appears under Handoffs in the sidebar; your {handoffLimit} latest are kept. Select Build context on it to start a fresh chat where you left off.</p></section></div>
     <p className="form-tip"><LockKeyhole size={16}/>Sign in with Google to keep a private vault across devices. Everyone starts with an empty vault and templates to help write the first notes.</p>
   </div><div className="modal-foot"><button className="button primary" onClick={onClose}>Got it</button></div></Modal>;
 }
