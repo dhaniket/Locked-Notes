@@ -1,4 +1,5 @@
 import { initializeApp } from "firebase/app";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import { connectAuthEmulator, getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth";
 
 const env = import.meta.env;
@@ -13,6 +14,13 @@ const config = emulate ? {
 
 export const app = Object.values(config).every(Boolean) ? initializeApp(config) : null;
 export const auth = app && getAuth(app);
+// App Check: every Firestore request carries proof (invisible reCAPTCHA Enterprise / Fraud Defense) that it comes from this website, so scripts
+// that copy the public config can't use up the daily quota. Turned on in the Firebase console once metrics look right.
+if (app && !emulate && env.VITE_RECAPTCHA_SITE_KEY) {
+  // On localhost, use a debug token instead of reCAPTCHA; register it under App Check > Manage debug tokens.
+  if (env.DEV) (self as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN = env.VITE_APPCHECK_DEBUG_TOKEN || true;
+  initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(env.VITE_RECAPTCHA_SITE_KEY), isTokenAutoRefreshEnabled: true });
+}
 if (emulate && auth) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
 }

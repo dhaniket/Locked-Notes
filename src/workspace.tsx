@@ -19,7 +19,7 @@ export default function Workspace({ account }: { account: User | null }) {
   const [pendingImport, setPendingImport] = useState<ReturnType<typeof editedDemoNotes>>([]);
   const [shortcut, setShortcut] = useState("Ctrl K");
   const [ready, setReady] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const popupVersion = useRef(0);
@@ -45,7 +45,7 @@ export default function Workspace({ account }: { account: User | null }) {
     setMessage(value); toastTimer.current = setTimeout(() => setMessage(""), 4500);
   }, []);
   const load = useCallback(async () => {
-    setLoadError(false); setReady(false);
+    setLoadError(""); setReady(false);
     try {
       if (account) {
         const { accessVault } = await import("./lib/storage");
@@ -66,7 +66,10 @@ export default function Workspace({ account }: { account: User | null }) {
         setVault(saved);
       }
       setReady(true);
-    } catch { setLoadError(true); setReady(false); }
+    } catch (error) {
+      const { DailyLimit } = await import("./lib/storage");
+      setLoadError(error instanceof DailyLimit ? error.message : "Your workspace could not be loaded. Your saved data has not been replaced."); setReady(false);
+    }
   }, [account]);
   useEffect(() => {
     void load();
@@ -179,7 +182,7 @@ export default function Workspace({ account }: { account: User | null }) {
         }
       }}>Import notes</button></div></div>}
       {!ready && !loadError && <div className="load-error" role="status">Opening your workspace…</div>}
-      {loadError && <div className="load-error" role="alert">Your workspace could not be loaded. Your saved data has not been replaced.<button className="text-link" onClick={load}>Try again</button>{!account && <button className="text-link" onClick={() => { if (window.confirm("Start over in this tab? Notes you saved here as a guest will be removed.")) { try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ".handoff"); void load(); } catch { notify("Browser storage is unavailable."); } } }}>Start over</button>}</div>}
+      {loadError && <div className="load-error" role="alert">{loadError}<button className="text-link" onClick={load}>Try again</button>{!account && <button className="text-link" onClick={() => { if (window.confirm("Start over in this tab? Notes you saved here as a guest will be removed.")) { try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ".handoff"); void load(); } catch { notify("Browser storage is unavailable."); } } }}>Start over</button>}</div>}
       <section className="library" aria-labelledby="library-title"><div className="library-head"><div className="heading-wrap"><h2 id="library-title">{nav === "overview" ? "Note library" : section}</h2><span className="number-pill">{scoped.length}</span>{nav !== "overview" && <button className="button primary head-new" onClick={newNote} disabled={!ready}><Plus size={16}/>New note</button>}</div>
       <div className="search-box"><Search size={16}/><input ref={searchRef} type="search" placeholder="Search notes…" aria-label="Search notes" value={query} onChange={e => setQuery(e.target.value)}/><kbd>{shortcut}</kbd></div></div>
       <div className="toolbar"><div className="filter-tabs" aria-label="Note type">{(["All notes", ...types] as const).map(t => <button key={t} aria-pressed={filter === t} className={filter === t ? "filter on" : "filter"} onClick={() => setFilter(t)}>{t === "All notes" ? t : filterLabels[t]}</button>)}<span className="tools-divider"/><button aria-pressed={starredOnly} className={"filter star-filter" + (starredOnly ? " on" : "")} onClick={() => setFilter("Starred")}><Star size={13}/>Starred<span className="filter-count">{scoped.filter(n => n.starred).length}</span></button></div>

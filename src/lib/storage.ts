@@ -11,6 +11,9 @@ const savedVault = z.object({
   data: vaultSchema
 });
 export class StaleVault extends Error {}
+/** Firestore's free daily quota is used up; it resets every day (midnight US Pacific time). */
+export class DailyLimit extends Error {}
+const dailyLimitMessage = "Locked Notes has reached its free daily limit, so your vault can't be opened or saved right now. Your notes are safe. Please come back tomorrow.";
 export type Snapshot = { version: number; data: Vault };
 
 export async function accessVault(uid: string, change?: { version: number; action: Action }): Promise<Snapshot> {
@@ -33,5 +36,8 @@ export async function accessVault(uid: string, change?: { version: number; actio
     }
     tx.set(ref, next);
     return next;
+  }).catch(error => {
+    if ((error as { code?: string })?.code === "resource-exhausted") throw new DailyLimit(dailyLimitMessage);
+    throw error;
   });
 }
