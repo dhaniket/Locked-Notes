@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { blank, colors, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, defaultSessionTitle, formatContext, handoffPrompt, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
 import { copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 export type Mutate = (action: Action) => Promise<boolean>;
@@ -326,7 +326,17 @@ export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, bu
       : <div className="modal-foot">{text.trim() && <button className="text-link foot-left" type="button" disabled={busy} onClick={() => setDiscarding(true)}>Don't save</button>}<button className="button primary" disabled={busy}>{busy ? "Saving…" : "Done"}</button></div>}</form>
   </Modal>;
 }
-export function Account({ name, ready, busy, onExport, onSignOut, onDelete, onClose }: { name: string; ready: boolean; busy: boolean; onExport: () => void; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+export function Account({ name, ready, busy, onExport, onImport, onSignOut, onDelete, onClose }: { name: string; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [imported, setImported] = useState("");
+  const [importError, setImportError] = useState("");
+  async function pick(file: File | undefined) {
+    if (fileRef.current) fileRef.current.value = "";
+    if (!file) return;
+    setImported(""); setImportError("");
+    try { const result = await onImport(file); if (result) setImported(result); }
+    catch (err) { setImportError(err instanceof Error ? err.message : "This file couldn't be imported."); }
+  }
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [working, setWorking] = useState(false);
@@ -342,8 +352,10 @@ export function Account({ name, ready, busy, onExport, onSignOut, onDelete, onCl
   return <Modal title="Your account" description={name} onClose={() => { if (!working) onClose(); }}>
     <div className="guide">
       <p>Your notes are saved in your private workspace. Sign in with the same Google account to access them on another device.</p>
-      <p>Export a JSON copy of your vault for portability. This file contains your notes in readable text; keep it private.</p>
-      <button className="button secondary" disabled={!ready || busy} onClick={onExport}>Export vault</button>
+      <p>Export a JSON copy of your vault for portability. This file contains your notes in readable text; keep it private. Import a file to add anything in it that isn't already in your vault; nothing here is replaced.</p>
+      <div className="account-files"><button className="button secondary" disabled={!ready || busy} onClick={onExport}><Download size={15}/>Export vault</button><button className="button secondary" disabled={!ready || busy} onClick={() => fileRef.current?.click()}><Upload size={15}/>Import from file</button><input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => void pick(e.target.files?.[0])}/></div>
+      {imported && <p className="import-result" role="status"><Check size={15}/>{imported}</p>}
+      {importError && <p className="delete-error" role="alert">{importError}</p>}
       {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections and saved contexts, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
       : <form className="delete-account confirming" onSubmit={e => { e.preventDefault(); void remove(); }}>
         <h3>Delete everything?</h3>

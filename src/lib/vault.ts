@@ -39,9 +39,9 @@ export const vaultSchema = z.object({
     && v.notes.every(n => collections.has(n.collectionId));
 }, { message: "Vault contains duplicate identifiers or missing collections." });
 
-const importNote = noteFields.extend({ collectionName: z.string().trim().min(1).max(45), collectionColor: z.enum(colors), starred: z.boolean() });
 export const actionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("import"), notes: z.array(importNote).min(1).max(500) }),
+  // merge: add everything new from another vault (a guest tab or an exported file); see mergeVault.
+  z.object({ kind: z.literal("merge"), data: vaultSchema }),
   z.object({ kind: z.literal("create"), fields: noteFields }),
   z.object({ kind: z.literal("edit"), id: z.string(), fields: noteFields }),
   z.object({ kind: z.literal("remove"), id: z.string() }),
@@ -113,20 +113,7 @@ export function starterVault(): Vault {
 }
 
 export function applyAction(state: Vault, action: Action): Vault {
-  if (action.kind === "import") {
-    let next = state;
-    for (const { collectionName, collectionColor, starred, ...fields } of action.notes) {
-      let collection = next.collections.find(c => c.name.toLowerCase() === collectionName.toLowerCase());
-      if (!collection) {
-        next = applyAction(next, { kind: "collection", name: collectionName, color: collectionColor });
-        collection = next.collections[next.collections.length - 1];
-      }
-      if (next.notes.some(n => n.collectionId === collection.id && n.title === fields.title && n.text === fields.text && n.type === fields.type && n.icon === fields.icon && n.color === fields.color && n.starred === starred)) continue;
-      next = applyAction(next, { kind: "create", fields: { ...fields, collectionId: collection.id } });
-      if (starred) next.notes[0].starred = true;
-    }
-    return next;
-  }
+  if (action.kind === "merge") return mergeVault(state, action.data).vault;
   if (action.kind === "collection") {
     if (state.collections.some(c => c.name.toLowerCase() === action.name.toLowerCase())) throw new Error("A collection with that name already exists.");
     if (state.collections.length >= 100) throw new Error("Your vault has reached its limit of 100 collections.");
@@ -197,15 +184,72 @@ export function contextText(notes: Note[]) {
 }
 
 
-export function editedDemoNotes(vault: Vault): Extract<Action, { kind: "import" }>["notes"] {
-  const originals = starterVault().notes;
-  return vault.notes.filter(n => {
-    const original = originals.find(o => o.id === n.id);
-    return !original || n.title !== original.title || n.text !== original.text || n.collectionId !== original.collectionId || n.type !== original.type || n.color !== original.color || n.icon !== original.icon || n.starred !== original.starred;
-  }).map(n => {
-    const c = vault.collections.find(item => item.id === n.collectionId)!;
-    return { ...n, collectionName: c.name, collectionColor: c.color };
-  });
+export type MergeResult = { vault: Vault; added: { notes: number; collections: number; bundles: number }; existing: number };
+
+/** Adds everything new from another vault (a guest tab carried over on sign-in, or an exported file) without changing
+    anything already here. A note counts as already here when a note in the collection of the same name has the same title,
+    text and type; star, color and icon don't matter. A note that changed since is added as a separate note. Collections are
+    matched by name. Saved contexts keep their notes, destination and edits; one with the same name and notes is skipped,
+    a different one with a taken name becomes "Name (2)". Throws, changing nothing, if the result would pass a limit. */
+export function mergeVault(state: Vault, incoming: Vault): MergeResult {
+  const collections = [...state.collections];
+  const added = { notes: 0, collections: 0, bundles: 0 };
+  let existing = 0;
+  const collectionFor = new Map<string, string>();
+  const used = new Set(incoming.notes.map(n => n.collectionId));
+  for (const c of incoming.collections) {
+    const match = collections.find(x => x.name.toLowerCase() === c.name.toLowerCase());
+    if (match) { collectionFor.set(c.id, match.id); continue; }
+    // Every vault starts with an empty General; don't bring that over on its own.
+    if (c.id === "general" && !used.has(c.id)) continue;
+    const id = collections.some(x => x.id === c.id) ? crypto.randomUUID() : c.id;
+    collections.push({ ...c, id });
+    collectionFor.set(c.id, id);
+    added.collections++;
+  }
+  if (collections.length > 100) throw new Error("This would go past the limit of 100 collections, so nothing was added.");
+  const notes = [...state.notes];
+  const fresh: Note[] = [];
+  const noteFor = new Map<string, string>();
+  for (const n of incoming.notes) {
+    const collectionId = collectionFor.get(n.collectionId)!;
+    const same = [...fresh, ...notes].find(x => x.collectionId === collectionId && x.title === n.title && x.text === n.text && x.type === n.type);
+    if (same) { noteFor.set(n.id, same.id); existing++; continue; }
+    const id = [...fresh, ...notes].some(x => x.id === n.id) ? crypto.randomUUID() : n.id;
+    fresh.push({ ...n, id, collectionId });
+    noteFor.set(n.id, id);
+    added.notes++;
+  }
+  if (notes.length + fresh.length > 500) throw new Error("This would go past the limit of 500 notes, so nothing was added.");
+  const bundles = [...(state.bundles ?? [])];
+  for (const b of incoming.bundles ?? []) {
+    const noteIds = [...new Set(b.noteIds.map(id => noteFor.get(id)).filter((id): id is string => !!id))];
+    if (!noteIds.length) continue;
+    if (bundles.some(x => x.name.toLowerCase() === b.name.toLowerCase() && x.noteIds.join() === noteIds.join())) { existing++; continue; }
+    let name = b.name;
+    for (let i = 2; bundles.some(x => x.name.toLowerCase() === name.toLowerCase()); i++) name = b.name.slice(0, 45 - String(i).length - 3).trimEnd() + " (" + i + ")";
+    bundles.push({ ...b, id: bundles.some(x => x.id === b.id) ? crypto.randomUUID() : b.id, name, noteIds });
+    added.bundles++;
+  }
+  if (bundles.length > 50) throw new Error("This would go past the limit of 50 saved contexts, so nothing was added.");
+  return { vault: { ...state, collections, notes: [...fresh, ...notes], bundles }, added, existing };
+}
+
+/** Reads a file made by Export vault. Throws a message for people if it isn't one. */
+export function parseExport(text: string): Vault {
+  let json: unknown;
+  try { json = JSON.parse(text); } catch { throw new Error("This file isn't a Locked Notes export. Choose the .json file made by Export vault."); }
+  const data = (json as { format?: string; data?: unknown })?.format === "locked-notes-export" ? (json as { data: unknown }).data : json;
+  const parsed = vaultSchema.safeParse(data);
+  if (!parsed.success) throw new Error("This file isn't a Locked Notes export, or it was changed or damaged. Nothing was added.");
+  return parsed.data;
+}
+
+/** "3 notes, 1 collection and 2 saved contexts" */
+export function describeAdded(added: MergeResult["added"]) {
+  const parts = [[added.notes, "note"], [added.collections, "collection"], [added.bundles, "saved context"]]
+    .filter(([n]) => n).map(([n, word]) => n + " " + word + (n === 1 ? "" : "s"));
+  return parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0] ?? "";
 }
 
 

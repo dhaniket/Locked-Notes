@@ -19,7 +19,6 @@ main{max-width:1510px;margin:0 auto;padding:29px clamp(22px,3vw,49px) 48px}.hero
 
 .dialog-error{margin:14px 20px 0;padding:10px 12px;border-radius:7px;background:#fff0ed;color:#91473b;font-size:14px}
 
-.import-banner{background:#fff;border:1px solid #d7c9e9;border-radius:10px;margin-top:16px;padding:15px 18px;display:flex;justify-content:space-between;align-items:center;gap:15px}.import-banner strong{font-size:15px}.import-banner p{font-size:13px;color:var(--muted);margin-top:4px}.import-banner>div:last-child{display:flex;gap:7px}@media(max-width:560px){.import-banner{flex-direction:column;align-items:flex-start}}
 
 /* Small usability additions; existing layout and theme retained. */
 .field-count{color:var(--muted);font-size:11px;font-weight:400;text-align:right}
@@ -129,3 +128,7 @@ main>.library:first-child{margin-top:4px}
 .delete-account input{width:100%;border:1px solid #dcd7e5;border-radius:7px;padding:9px 11px;background:#fff;font:inherit;font-size:14px;font-weight:400;color:#383342;letter-spacing:.5px}
 .delete-error{color:#a3404f;font-size:13px;font-weight:600}
 .delete-actions{display:flex;justify-content:flex-end;gap:9px;width:100%}
+.account-files{display:flex;flex-wrap:wrap;gap:9px}
+.account-files .button svg{flex:none}
+.import-result{display:flex;align-items:flex-start;gap:7px;margin-top:12px!important;color:#2f6b4f!important;font-weight:600}
+.import-result svg{margin-top:4px;flex:none}

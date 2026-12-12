@@ -27,7 +27,7 @@ Copy-Item .env.example .env.local
 ```
 
 Fill in the four `VITE_FIREBASE_*` settings in `.env.local` from the Web app config. Keep the emulator switch false for a real Firebase project. These are browser app identifiers. Service account keys and admin credentials belong outside the frontend.
-5. Restart the dev server, open its localhost URL, and click **Sign in with Google**. Create a note, refresh and confirm it is still available. Notes written as a guest are offered for import after signing in.
+5. Restart the dev server, open its localhost URL, and click **Sign in with Google**. Create a note, refresh and confirm it is still available. Everything written as a guest in that tab moves into the account automatically after signing in.
 
 ## Local emulator option
 
@@ -57,7 +57,7 @@ The build type-checks the source and writes the Firebase Hosting files to `dist/
 | Private notes | Firestore stores one versioned document at `vaults/{uid}` containing notes, collections and optional bundles. Security rules allow individual document reads, writes and deletion only by its owner. Collection-wide reads are disabled. |
 | Consistency | Transactions initialize a new vault and compare revisions on saves. A stale edit reloads the latest data and lets the user review before retrying. |
 | Scope | A personal vault is limited to 500 notes, 100 collections, 50 saved contexts and a conservative 768 KiB serialized write budget. Edited previews saved with contexts count toward that budget. A larger or collaborative product would benefit from separate note documents. |
-| Portability | `src/lib/vault.ts` contains note validation, edits, guest import, templates, context formatting, preview-edit merging and private-detail hiding independently of Firebase. |
+| Portability | `src/lib/vault.ts` contains note validation, edits, merging vaults (guest carry-over and file import), templates, context formatting, preview-edit merging and private-detail hiding independently of Firebase. |
 
 The app has no Cloudflare or Drizzle runtime and requires no local SQL migration. This is a fresh Firebase data store; an existing hosted account's records are separate. The AI workflow uses copy and paste.
 
@@ -82,9 +82,9 @@ The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency
 
 - Shared vault validation checks note and collection shape, unique identifiers, and references to existing collections. Malformed guest data is not silently overwritten; the guest can retry or explicitly start over.
 - Stale editor retries are blocked after a version conflict. Copy unsaved text and reopen the note to review the latest revision before writing.
-- Guest imports recognize icon-only and star-only changes. Exact imported variants are deduplicated without overwriting existing account notes; differing metadata can intentionally create a separate variant.
+- **Guest carry-over and Import from file** use one merge (`mergeVault`): notes, collections and saved contexts (with destination and edits) are added; nothing in the vault is replaced. A note already present (same collection name, title, text and type) is skipped; a changed note is added as a separate note; a saved context with a taken name becomes "Name (2)". A merge that would pass a limit adds nothing. Import from file is in Account and reads files made by Export vault.
 - Note icon picker, character count, context selection controls and context length display.
-- Signed-in users can export the vault as readable JSON via Account. This is a portable snapshot, not an automatic restore feature. Keep the export private.
+- Signed-in users can export the vault as readable JSON via Account. Import from file adds anything in such a file that is missing from the vault, so it also works as a restore. Keep the export private.
 - **Delete my data** (Account): type DELETE and confirm with Google; the vault document is deleted, then the Firebase sign-in, and the page returns to the guest workspace. It can't be undone.
 - Hosting adds basic anti-framing, MIME-sniffing and referrer headers without changing Google popup authentication configuration.
 

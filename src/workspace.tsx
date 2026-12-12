@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
-import { actionSchema, applyAction, countPrivate, typeLabels, editedDemoNotes, emptyVault, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
+import { actionSchema, applyAction, countPrivate, typeLabels, emptyVault, mergeVault, parseExport, describeAdded, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
 import { Account, Builder, Editor, Guide, Handoff, NewCollection } from "./dialogs";
 import { copyText, Modal, Tile } from "./ui";
 
@@ -26,7 +26,6 @@ export default function Workspace({ account }: { account: User | null }) {
   const [vault, setVault] = useState<Vault>(emptyVault);
   const user = account ? account.displayName || account.email || "Personal account" : null;
   const [version, setVersion] = useState(0);
-  const [pendingImport, setPendingImport] = useState<ReturnType<typeof editedDemoNotes>>([]);
   const [shortcut, setShortcut] = useState("Ctrl K");
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -59,14 +58,27 @@ export default function Workspace({ account }: { account: User | null }) {
     try {
       if (account) {
         const { accessVault } = await import("./lib/storage");
-        const result = await accessVault(account.uid);
-        setVault(result.data); setVersion(result.version);
+        let result = await accessVault(account.uid);
+        // Everything this tab made as a guest before signing in moves into the account automatically.
+        let guest: Vault | null = null;
         try {
           if (sessionStorage.getItem(sessionKey + ".handoff") === "yes") {
             const draft = sessionStorage.getItem(sessionKey);
-            if (draft) setPendingImport(editedDemoNotes(vaultSchema.parse(JSON.parse(draft))));
+            if (draft) guest = vaultSchema.parse(JSON.parse(draft));
+            else sessionStorage.removeItem(sessionKey + ".handoff");
           }
-        } catch {}
+        } catch { guest = null; }
+        if (guest) {
+          try {
+            const what = describeAdded(mergeVault(result.data, guest).added);
+            if (what) result = await accessVault(account.uid, { version: result.version, action: { kind: "merge", data: guest } });
+            try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ".handoff"); } catch {}
+            if (what) notify("Added " + what + " from this tab to your vault.");
+          } catch (error) {
+            notify((error instanceof Error ? error.message + " " : "") + "Your guest notes are still in this tab. Reload the page to try again.");
+          }
+        }
+        setVault(result.data); setVersion(result.version);
       }
       else {
         let saved: Vault = emptyVault();
@@ -174,6 +186,17 @@ export default function Workspace({ account }: { account: User | null }) {
       throw new Error(error instanceof DailyLimit ? error.message : deleteMessage(error, vaultGone));
     } finally { saving.current = false; setBusy(false); }
   }
+  /** Import from file: adds what's new from an Export vault file and returns a summary for the Account dialog. */
+  async function importFile(file: File) {
+    if (file.size > 4 * 1024 * 1024) throw new Error("This file is too large to be a Locked Notes export.");
+    const incoming = parseExport(await file.text());
+    const { added, existing } = mergeVault(vault, incoming);
+    const what = describeAdded(added);
+    const already = existing ? " " + existing + (existing === 1 ? " item was" : " items were") + " already in your vault." : "";
+    if (!what) return "Everything in this file is already in your vault.";
+    if (!(await mutate({ kind: "merge", data: incoming }))) return null;
+    return "Added " + what + "." + already;
+  }
   const signInLink = <button className="button signin" onClick={async () => {
     try {
       try { sessionStorage.setItem(sessionKey + ".handoff", "yes"); } catch {}
@@ -205,11 +228,6 @@ export default function Workspace({ account }: { account: User | null }) {
       <div className="hero-actions"><button className="button primary" onClick={newNote} disabled={!ready}><Plus size={17}/>New note</button><button className="button secondary" disabled={!ready} onClick={() => open({ kind: "builder" })}><Layers3 size={17}/>Build context</button></div>
       <div className="hero-handoff"><p>Chat in Claude or ChatGPT getting too long? Save where you left off and move to a fresh chat using Chat handoff.</p>
       <button className="button secondary" disabled={!ready} onClick={() => open({ kind: "handoff" })}><History size={17}/>Chat handoff</button></div></div></section>}
-      {user && pendingImport.length > 0 && <div className="import-banner"><div><strong>Bring your guest notes with you</strong><p>Copy {pendingImport.length} new or edited {pendingImport.length === 1 ? "note" : "notes"} from this tab into your private vault.</p></div><div><button className="button ghost" onClick={() => { try { sessionStorage.removeItem(sessionKey + ".handoff"); } catch {} setPendingImport([]); }}>Skip</button><button className="button primary" disabled={busy} onClick={async () => {
-        if (await mutate({ kind: "import", notes: pendingImport })) {
-          try { sessionStorage.removeItem(sessionKey + ".handoff"); } catch {} setPendingImport([]); notify("Your guest notes were copied into your private vault.");
-        }
-      }}>Import notes</button></div></div>}
       {!ready && !loadError && <div className="load-error" role="status">Opening your workspace…</div>}
       {loadError && <div className="load-error" role="alert">{loadError}<button className="text-link" onClick={load}>Try again</button>{!account && <button className="text-link" onClick={() => { if (window.confirm("Start over in this tab? Notes you saved here as a guest will be removed.")) { try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ".handoff"); void load(); } catch { notify("Browser storage is unavailable."); } } }}>Start over</button>}</div>}
       <section className="library" aria-labelledby="library-title"><div className="library-head"><div className="heading-wrap"><h2 id="library-title">{nav === "overview" ? "Note library" : section}</h2><span className="number-pill">{scoped.length}</span>{nav !== "overview" && <button className="button primary head-new" onClick={newNote} disabled={!ready}><Plus size={16}/>New note</button>}</div>
@@ -227,7 +245,7 @@ export default function Workspace({ account }: { account: User | null }) {
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} initialCollection={currentCollection?.id || vault.collections[0].id} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); setNav("overview"); setQuery(""); setFilter("Session"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
-    {popup?.kind === "account" && <Account name={user || label} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={() => logOut().catch(() => { close(); notify("Sign-out failed. Please try again."); })} onDelete={deleteEverything} onClose={close}/>}
+    {popup?.kind === "account" && <Account name={user || label} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={() => logOut().catch(() => { close(); notify("Sign-out failed. Please try again."); })} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}
     {message && <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss message" onClick={() => setMessage("")}><X size={15}/></button></div>}
   </div>;

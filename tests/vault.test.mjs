@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { starterVault, applyAction, actionSchema, editedDemoNotes, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
+import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
 
 test("note edits, stars and deletes affect only the chosen note", () => {
   const start = starterVault();
@@ -12,42 +12,6 @@ test("note edits, stars and deletes affect only the chosen note", () => {
   assert.equal(vault.notes[0].starred, true);
   assert.match(contextText([vault.notes[0]]), /Give one hint/);
   assert.deepEqual(applyAction(vault, { kind: "remove", id }), start);
-});
-
-test("repeated demo imports do not duplicate edited notes", () => {
-  const base = starterVault();
-  let demo = applyAction(base, { kind: "collection", name: "DSA", color: "blue" });
-  demo = applyAction(demo, actionSchema.parse({ kind: "create", fields: { ...base.notes[0], collectionId: demo.collections.at(-1).id } }));
-  const action = actionSchema.parse({ kind: "import", notes: editedDemoNotes(demo) });
-  const once = applyAction(base, action);
-  assert.deepEqual(applyAction(once, action), once);
-  assert.equal(once.collections.length, 4);
-  assert.equal(once.notes.length, base.notes.length + 1);
-});
-
-
-test("metadata-only demo edits are imported without overwriting existing notes", () => {
-  const base = starterVault();
-  const first = base.notes[0];
-  let demo = applyAction(base, { kind: "star", id: first.id, starred: false });
-  demo = applyAction(demo, actionSchema.parse({ kind: "edit", id: first.id, fields: { ...first, icon: "spark" } }));
-  const notes = editedDemoNotes(demo);
-  assert.equal(notes.length, 1);
-  const action = actionSchema.parse({ kind: "import", notes });
-  const imported = applyAction(base, action);
-  assert.equal(imported.notes.length, base.notes.length + 1);
-  assert.equal(imported.notes[0].icon, "spark");
-  assert.equal(imported.notes[0].starred, false);
-  assert.deepEqual(imported.notes.find(n => n.id === first.id), first);
-  assert.deepEqual(applyAction(imported, action), imported);
-});
-
-test("star-only and icon-only changes are individually recognized", () => {
-  const base = starterVault();
-  const first = base.notes[0];
-  assert.equal(editedDemoNotes(applyAction(base, { kind: "star", id: first.id, starred: !first.starred })).length, 1);
-  assert.equal(editedDemoNotes(applyAction(base, { kind: "edit", id: first.id, fields: { ...first, icon: "spark" } })).length, 1);
-  assert.deepEqual(editedDemoNotes(base), []);
 });
 
 test("shared vault validation accepts existing data and rejects corrupt records", () => {
@@ -251,14 +215,66 @@ test("every vault starts with collections but no notes or bundles", () => {
   assert.equal(vaultSchema.safeParse(vault).success, true);
 });
 
-test("everything a guest writes in an empty vault is offered for import after sign-in", () => {
-  let guest = emptyVault();
-  guest = applyAction(guest, { kind: "create", fields: { title: "About me", text: "I am a backend developer.", collectionId: "general", type: "Context", icon: "user", color: "pink" } });
-  const notes = editedDemoNotes(guest);
-  assert.equal(notes.length, 1);
-  const account = applyAction(emptyVault(), actionSchema.parse({ kind: "import", notes }));
-  assert.equal(account.notes[0].title, "About me");
-  assert.deepEqual(editedDemoNotes(emptyVault()), []);
+const note = (title, text, collectionId = "general") => ({ title, text, collectionId, type: "Context", icon: "user", color: "pink" });
+
+test("a guest tab carries over notes, collections and saved contexts once", () => {
+  let guest = applyAction(emptyVault(), { kind: "collection", name: "DSA", color: "blue" });
+  const dsa = guest.collections.at(-1).id;
+  guest = applyAction(guest, { kind: "create", fields: note("About me", "I am a backend developer.") });
+  guest = applyAction(guest, { kind: "create", fields: note("Arrays", "Use C++.", dsa) });
+  guest = applyAction(guest, { kind: "star", id: guest.notes[0].id, starred: true });
+  guest = applyAction(guest, { kind: "bundle", name: "Interview prep", noteIds: guest.notes.map(n => n.id).reverse(), target: "claude-md", edit: { text: "edited", base: "generated" } });
+  const first = mergeVault(emptyVault(), guest);
+  assert.deepEqual(first.added, { notes: 2, collections: 1, bundles: 1 });
+  assert.equal(describeAdded(first.added), "2 notes, 1 collection and 1 saved context");
+  const account = first.vault;
+  assert.equal(vaultSchema.safeParse(account).success, true);
+  const bundle = account.bundles[0];
+  assert.deepEqual(bundle.noteIds.map(id => account.notes.find(n => n.id === id).title), ["About me", "Arrays"]);
+  assert.equal(bundle.target, "claude-md");
+  assert.deepEqual(bundle.edit, { text: "edited", base: "generated" });
+  assert.equal(account.notes.find(n => n.title === "Arrays").starred, true);
+  assert.equal(account.notes.find(n => n.title === "Arrays").collectionId, account.collections.find(c => c.name === "DSA").id);
+  const again = mergeVault(account, guest);
+  assert.deepEqual(again.added, { notes: 0, collections: 0, bundles: 0 });
+  assert.equal(again.existing, 3);
+  assert.deepEqual(again.vault, account);
+  assert.deepEqual(applyAction(emptyVault(), actionSchema.parse({ kind: "merge", data: guest })).notes.length, 2);
+});
+
+test("importing a file adds only what's new and never replaces anything", () => {
+  let vault = applyAction(emptyVault(), { kind: "create", fields: note("Style", "Short answers.") });
+  const file = exportVault(vault);
+  const id = vault.notes[0].id;
+  vault = applyAction(vault, { kind: "star", id, starred: true });
+  assert.deepEqual(mergeVault(vault, parseExport(file)).added, { notes: 0, collections: 0, bundles: 0 });
+  vault = applyAction(vault, { kind: "edit", id, fields: note("Style", "Detailed answers.") });
+  const merged = mergeVault(vault, parseExport(file));
+  assert.deepEqual(merged.added, { notes: 1, collections: 0, bundles: 0 });
+  assert.equal(merged.vault.notes.find(n => n.id === id).text, "Detailed answers.");
+  assert.ok(merged.vault.notes.some(n => n.id !== id && n.text === "Short answers."));
+  assert.equal(new Set(merged.vault.notes.map(n => n.id)).size, 2);
+});
+
+test("an imported saved context with a taken name gets a number, and an empty General isn't added", () => {
+  let vault = applyAction(emptyVault(), { kind: "create", fields: note("A", "One.") });
+  vault = applyAction(vault, { kind: "create", fields: note("B", "Two.") });
+  vault = applyAction(vault, { kind: "bundle", name: "Work", noteIds: [vault.notes.find(n => n.title === "A").id] });
+  let other = applyAction(emptyVault(), { kind: "create", fields: note("B", "Two.") });
+  other = applyAction(other, { kind: "bundle", name: "work", noteIds: [other.notes[0].id] });
+  const merged = mergeVault(vault, other).vault;
+  assert.deepEqual(merged.bundles.map(b => b.name), ["Work", "work (2)"]);
+  const renamed = { collections: [{ id: "mine", name: "Mine", color: "blue" }], notes: [], bundles: [] };
+  assert.deepEqual(mergeVault(renamed, emptyVault()).vault, renamed);
+});
+
+test("imports that pass a limit or aren't exports are refused", () => {
+  const full = { ...emptyVault(), notes: Array.from({ length: 500 }, (_, i) => ({ ...note("N" + i, "Text " + i), id: "n" + i, starred: false, updatedAt: i })) };
+  const extra = applyAction(emptyVault(), { kind: "create", fields: note("New", "One more.") });
+  assert.throws(() => mergeVault(full, extra), /500 notes/);
+  assert.throws(() => parseExport("not json"), /isn't a Locked Notes export/);
+  assert.throws(() => parseExport(JSON.stringify({ format: "locked-notes-export", data: { notes: [] } })), /changed or damaged/);
+  assert.deepEqual(parseExport(exportVault(extra)), extra);
 });
 
 test("templates are valid notes once their blanks are filled in", () => {
