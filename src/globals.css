@@ -136,3 +136,25 @@ main>.library:first-child{margin-top:4px}
 .heading-wrap h2{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .heading-wrap .number-pill,.head-new{flex:none}
 @media(max-width:560px){.library-head{flex-wrap:wrap;row-gap:12px}.heading-wrap{flex:1 1 100%}.head-new{margin-left:auto}.library-head .search-box{max-width:none;flex:1 1 100%}}
+.head-edit{flex:none;color:#7a7087}
+.confirm-bar.collection-delete{flex-direction:column;align-items:stretch;gap:12px}
+.collection-delete .foot-actions{display:flex;justify-content:flex-end;gap:9px}
+.collection-choice{display:grid;gap:9px;font-weight:500;color:#5b4450}
+.collection-choice label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;cursor:pointer}
+.collection-choice input[type=radio]{accent-color:#9e3848;width:16px;height:16px;margin:0}
+.collection-choice .select-wrap{display:inline-block}
+.collection-choice select{border:1px solid #dcd7e5;border-radius:7px;padding:6px 28px 6px 10px;background:#fff;font:inherit;font-size:14px;color:#383342;appearance:none;max-width:220px}
+.collection-choice small{font-size:12px;font-weight:500;color:#8f3443}
+button.account-box{width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);font:inherit;color:inherit;cursor:pointer;border-radius:0}
+button.account-box:hover:not(:disabled) strong{color:var(--accent)}
+button.account-box:hover:not(:disabled) .account-avatar{border-color:#cdb8ea}
+button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
+.account-avatar{overflow:hidden}
+.avatar-photo{width:100%;height:100%;object-fit:cover;display:block}
+.account-avatar.large{width:46px;height:46px;border-radius:14px}
+.account-id{align-items:center!important}
+.account-id h3{overflow-wrap:anywhere}
+.account-id p{margin-top:1px!important;overflow-wrap:anywhere}
+.label-short{display:none}
+@media(max-width:560px){.signin .label-long{display:none}.signin .label-short{display:inline}}
+.top-avatar{width:22px;height:22px;margin-left:-4px;border-radius:50%;overflow:hidden;display:grid;place-items:center;flex:none;color:#7b56b7;background:#efe9f9}

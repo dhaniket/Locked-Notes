@@ -3,6 +3,13 @@ import { BookOpen, CodeXml, FileText, History, Layers3, ListChecks, PenLine, Spa
 import type { Note } from "./lib/vault";
 export const noteIcons = { pen: PenLine, layers: Layers3, book: BookOpen, code: CodeXml, user: UserRound, list: ListChecks, spark: Sparkles, file: FileText, history: History };
 
+/** The Google profile picture, or a person icon if there is none or it doesn't load. */
+export function Avatar({ photo, size }: { photo?: string | null; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (photo && !failed) return <img className="avatar-photo" src={photo} alt="" width={size} height={size} referrerPolicy="no-referrer" onError={() => setFailed(true)}/>;
+  return <UserRound size={Math.round(size * 0.57)}/>;
+}
+
 export function Tile({ icon, color, small = false }: { icon: Note["icon"]; color: string; small?: boolean }) {
   const Icon = noteIcons[icon];
   return <span className={"tile " + color + (small ? " small" : "")}><Icon size={small ? 17 : 22} strokeWidth={1.8}/></span>;

@@ -47,6 +47,9 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("remove"), id: z.string() }),
   z.object({ kind: z.literal("star"), id: z.string(), starred: z.boolean() }),
   z.object({ kind: z.literal("collection"), name: z.string().trim().min(1).max(45), color: z.enum(colors) }),
+  z.object({ kind: z.literal("edit-collection"), id: z.string(), name: z.string().trim().min(1).max(45), color: z.enum(colors) }),
+  // remove-collection: its notes move to moveTo, or are deleted when moveTo is left out.
+  z.object({ kind: z.literal("remove-collection"), id: z.string(), moveTo: z.string().optional() }),
   // edit: an object saves preview edits, null removes them, leaving it out keeps what is stored.
   z.object({ kind: z.literal("bundle"), id: z.string().optional(), ...bundleFields, edit: previewEdit.nullable().optional() }),
   z.object({ kind: z.literal("remove-bundle"), id: z.string() })
@@ -118,6 +121,25 @@ export function applyAction(state: Vault, action: Action): Vault {
     if (state.collections.some(c => c.name.toLowerCase() === action.name.toLowerCase())) throw new Error("A collection with that name already exists.");
     if (state.collections.length >= 100) throw new Error("Your vault has reached its limit of 100 collections.");
     return { ...state, collections: [...state.collections, { id: crypto.randomUUID(), name: action.name, color: action.color }] };
+  }
+  if (action.kind === "edit-collection") {
+    if (!state.collections.some(c => c.id === action.id)) throw new Error("This collection is no longer in your vault.");
+    if (state.collections.some(c => c.id !== action.id && c.name.toLowerCase() === action.name.toLowerCase())) throw new Error("A collection with that name already exists.");
+    return { ...state, collections: state.collections.map(c => c.id === action.id ? { ...c, name: action.name, color: action.color } : c) };
+  }
+  if (action.kind === "remove-collection") {
+    if (!state.collections.some(c => c.id === action.id)) throw new Error("This collection is no longer in your vault.");
+    if (state.collections.length <= 1) throw new Error("Your vault needs at least one collection.");
+    const collections = state.collections.filter(c => c.id !== action.id);
+    if (action.moveTo !== undefined) {
+      if (action.moveTo === action.id || !collections.some(c => c.id === action.moveTo)) throw new Error("Choose another collection for these notes.");
+      return { ...state, collections, notes: state.notes.map(n => n.collectionId === action.id ? { ...n, collectionId: action.moveTo! } : n) };
+    }
+    const gone = new Set(state.notes.filter(n => n.collectionId === action.id).map(n => n.id));
+    const next: Vault = { ...state, collections, notes: state.notes.filter(n => !gone.has(n.id)) };
+    // As when deleting a note: saved contexts lose the deleted notes, and contexts left empty are removed.
+    if (state.bundles) next.bundles = state.bundles.map(b => ({ ...b, noteIds: b.noteIds.filter(id => !gone.has(id)) })).filter(b => b.noteIds.length);
+    return next;
   }
   if (action.kind === "bundle") {
     const bundles = state.bundles ?? [];

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
 import { actionSchema, applyAction, countPrivate, typeLabels, emptyVault, mergeVault, parseExport, describeAdded, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
-import { Account, Builder, Editor, Guide, Handoff, NewCollection } from "./dialogs";
-import { copyText, Modal, Tile } from "./ui";
+import { Account, Builder, CollectionDialog, Editor, Guide, Handoff } from "./dialogs";
+import { Avatar, copyText, Modal, Tile } from "./ui";
 
 import type { User } from "firebase/auth";
-import { confirmWithGoogle, googleSignIn, logOut, removeAccount } from "./lib/firebase";
+import { confirmWithGoogle, finishRedirect, googleSignIn, logOut, removeAccount } from "./lib/firebase";
 
-type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "handoff" | "collection" | "guide" | "account" | "manual" };
+type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "collection"; id?: string } | { kind: "handoff" | "guide" | "account" | "manual" };
 const sessionKey = "locked-notes.demo.v1";
-const deletedKey = "locked-notes.deleted";
+/** A message to show once the page has switched to the guest workspace (after signing out or deleting the account). */
+const noticeKey = "locked-notes.notice";
 function deleteMessage(error: unknown, vaultGone: boolean) {
   const code = (error as { code?: string })?.code;
   if (vaultGone) return "Your notes were deleted, but your sign-in couldn't be removed. Select Delete permanently again to finish.";
@@ -86,7 +87,7 @@ export default function Workspace({ account }: { account: User | null }) {
         try { s = sessionStorage.getItem(sessionKey); } catch { /* A read-only sample remains usable if browser storage is blocked. */ }
         if (s) saved = vaultSchema.parse(JSON.parse(s));
         setVault(saved);
-        try { if (sessionStorage.getItem(deletedKey)) { sessionStorage.removeItem(deletedKey); notify("Your account and all your notes were deleted."); } } catch {}
+        try { const notice = sessionStorage.getItem(noticeKey); if (notice) { sessionStorage.removeItem(noticeKey); notify(notice); } } catch {}
       }
       setReady(true);
     } catch (error) {
@@ -94,6 +95,7 @@ export default function Workspace({ account }: { account: User | null }) {
       setLoadError(error instanceof DailyLimit ? error.message : "Your workspace could not be loaded. Your saved data has not been replaced."); setReady(false);
     }
   }, [account, notify]);
+  useEffect(() => { void finishRedirect().then(message => { if (message) notify(message); }); }, [notify]);
   useEffect(() => {
     void load();
     if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut("⌘ K");
@@ -178,10 +180,10 @@ export default function Workspace({ account }: { account: User | null }) {
       const { deleteVault } = await import("./lib/storage");
       await deleteVault(account.uid);
       vaultGone = true;
-      try { sessionStorage.setItem(deletedKey, "yes"); } catch {}
+      try { sessionStorage.setItem(noticeKey, "Your account and all your notes were deleted."); } catch {}
       await removeAccount();
     } catch (error) {
-      try { sessionStorage.removeItem(deletedKey); } catch {}
+      try { sessionStorage.removeItem(noticeKey); } catch {}
       const { DailyLimit } = await import("./lib/storage");
       throw new Error(error instanceof DailyLimit ? error.message : deleteMessage(error, vaultGone));
     } finally { saving.current = false; setBusy(false); }
@@ -197,12 +199,18 @@ export default function Workspace({ account }: { account: User | null }) {
     if (!(await mutate({ kind: "merge", data: incoming }))) return null;
     return "Added " + what + "." + already;
   }
-  const signInLink = <button className="button signin" onClick={async () => {
+  async function signIn() {
     try {
       try { sessionStorage.setItem(sessionKey + ".handoff", "yes"); } catch {}
       await googleSignIn();
-    } catch (err) { notify(err instanceof Error ? err.message : "Google sign-in could not finish."); }
-  }}><LogIn size={16}/>Sign in with Google</button>;
+    } catch (err) { notify(err instanceof Error ? err.message : "Google sign-in couldn't finish. Please try again."); }
+  }
+  async function signOutNow() {
+    try { sessionStorage.setItem(noticeKey, "Signed out. Your notes are safe in your account; sign in again to see them."); } catch {}
+    try { await logOut(); }
+    catch { try { sessionStorage.removeItem(noticeKey); } catch {} close(); notify("Sign-out failed. Please try again."); }
+  }
+  const signInLink = <button className="button signin" onClick={signIn}><LogIn size={16}/><span className="label-long">Sign in with Google</span><span className="label-short">Sign in</span></button>;
   const activeNote = popup?.kind === "edit" && popup.id ? vault.notes.find(n => n.id === popup.id) : undefined;
   const builderIds = popup?.kind === "builder" ? popup.ids : undefined;
   return <div className={"shell" + (collapsed ? " collapsed" : "")}>
@@ -216,11 +224,11 @@ export default function Workspace({ account }: { account: User | null }) {
       <div className="side-rule"/><div className="section-head"><span className="section-label">Saved contexts</span><button className="icon mini" onClick={() => open({ kind: "builder" })} disabled={!ready} aria-label="Build a new context"><Plus size={16}/></button></div>
       <nav className="nav-stack collections">{(vault.bundles ?? []).map(b => <button key={b.id} className="nav-item" disabled={!ready} onClick={() => open({ kind: "builder", bundleId: b.id })}><Package/><span className="ellipsis">{b.name}</span><span className="nav-count">{b.noteIds.length}</span></button>)}</nav></div>
       <div className="side-bottom"><button className="nav-item guide-btn" onClick={() => open({ kind: "guide" })}><CircleHelp/>Quick guide</button>
-      <div className="account-box"><span className="account-avatar">{user ? <UserRound size={20}/> : <LockKeyhole size={19}/>}</span><div><strong>{user ? user.split("@")[0] : "Guest"}</strong><small>{user ? "Personal workspace" : "Not signed in"}</small></div></div></div>
+      <button className="account-box" onClick={() => { setMenu(false); if (user) open({ kind: "account" }); else void signIn(); }} disabled={!!user && !ready} title={user ? "Your account" : "Sign in with Google"}><span className="account-avatar">{user ? <Avatar photo={account?.photoURL} size={35}/> : <LockKeyhole size={19}/>}</span><div><strong>{user ? user.split("@")[0] : "Guest"}</strong><small>{user ? account?.email || "Personal workspace" : "Sign in to keep your notes"}</small></div></button></div>
     </aside>
     <div className="main-area">
       <header className="topbar"><div className="breadcrumb"><button className="icon menu-toggle" onClick={() => setMenu(true)} aria-label="Open navigation"><Menu size={22}/></button><button className="icon panel-toggle" onClick={toggleSidebar} aria-label={collapsed ? "Show sidebar" : "Hide sidebar"} aria-expanded={!collapsed} title={collapsed ? "Show sidebar" : "Hide sidebar"}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button><span className="crumb-sep"/><strong>{section}</strong></div>
-      <div className="top-utils"><span className="private-mark"><LockKeyhole size={14}/>{user ? "Private vault" : "Guest vault"}</span><span className="util-sep"/>{user ? <button className="button signin" onClick={() => open({ kind: "account" })}><UserRound size={15}/>Account</button> : signInLink}</div></header>
+      <div className="top-utils"><span className="private-mark"><LockKeyhole size={14}/>{user ? "Private vault" : "Guest vault"}</span><span className="util-sep"/>{user ? <button className="button signin" onClick={() => open({ kind: "account" })}><span className="top-avatar"><Avatar photo={account?.photoURL} size={22}/></span>Account</button> : signInLink}</div></header>
       <main>{nav === "overview" && <section className="hero"><div className="hero-dots" aria-hidden="true"/><div className="orbital ring-one" aria-hidden="true"/><div className="orbital ring-two" aria-hidden="true"/>
       <div className="hero-art" aria-hidden="true"><img src="/vault-art.webp" alt="" fetchPriority="high"/></div>
       <span className="twinkle t1" aria-hidden="true">✦</span><span className="twinkle t2" aria-hidden="true">✦</span><span className="twinkle t3" aria-hidden="true">✧</span>
@@ -230,7 +238,7 @@ export default function Workspace({ account }: { account: User | null }) {
       <button className="button secondary" disabled={!ready} onClick={() => open({ kind: "handoff" })}><History size={17}/>Chat handoff</button></div></div></section>}
       {!ready && !loadError && <div className="load-error" role="status">Opening your workspace…</div>}
       {loadError && <div className="load-error" role="alert">{loadError}<button className="text-link" onClick={load}>Try again</button>{!account && <button className="text-link" onClick={() => { if (window.confirm("Start over in this tab? Notes you saved here as a guest will be removed.")) { try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ".handoff"); void load(); } catch { notify("Browser storage is unavailable."); } } }}>Start over</button>}</div>}
-      <section className="library" aria-labelledby="library-title"><div className="library-head"><div className="heading-wrap"><h2 id="library-title">{nav === "overview" ? "Note library" : section}</h2><span className="number-pill">{scoped.length}</span>{nav !== "overview" && <button className="button primary head-new" onClick={newNote} disabled={!ready}><Plus size={16}/>New note</button>}</div>
+      <section className="library" aria-labelledby="library-title"><div className="library-head"><div className="heading-wrap"><h2 id="library-title">{nav === "overview" ? "Note library" : section}</h2><span className="number-pill">{scoped.length}</span>{currentCollection && <button className="icon mini head-edit" disabled={!ready} onClick={() => open({ kind: "collection", id: currentCollection.id })} aria-label="Edit collection" title="Edit collection"><PenLine size={15}/></button>}{nav !== "overview" && <button className="button primary head-new" onClick={newNote} disabled={!ready}><Plus size={16}/>New note</button>}</div>
       <div className="search-box"><Search size={16}/><input ref={searchRef} type="search" placeholder="Search notes…" aria-label="Search notes" value={query} onChange={e => setQuery(e.target.value)}/><kbd>{shortcut}</kbd></div></div>
       <div className="toolbar"><div className="filter-tabs" aria-label="Note type">{(["All notes", ...types] as const).map(t => <button key={t} aria-pressed={filter === t} className={filter === t ? "filter on" : "filter"} onClick={() => setFilter(t)}>{t === "All notes" ? t : filterLabels[t]}</button>)}<span className="tools-divider"/><button aria-pressed={starredOnly} className={"filter star-filter" + (starredOnly ? " on" : "")} onClick={() => setFilter("Starred")}><Star size={13}/>Starred<span className="filter-count">{scoped.filter(n => n.starred).length}</span></button></div>
       <div className="display-tools"><label className="sort"><ArrowDownWideNarrow size={15}/><select aria-label="Sort notes" value={sort} onChange={e => setSort(e.target.value)}><option value="recent">Recent first</option><option value="old">Oldest first</option><option value="az">Title A–Z</option></select><ChevronDown size={12}/></label><span className="tools-divider"/><div className="view-switch"><button className={view === "grid" ? "chosen" : ""} aria-pressed={view === "grid"} title="Grid view" aria-label="Grid view" onClick={() => setView("grid")}><Grid2X2 size={15}/></button><button className={view === "list" ? "chosen" : ""} aria-pressed={view === "list"} title="List view" aria-label="List view" onClick={() => setView("list")}><List size={16}/></button></div></div></div>
@@ -241,11 +249,11 @@ export default function Workspace({ account }: { account: User | null }) {
       </article>)}</div> : <div className="empty-state"><span className="tile violet">{query ? <Search/> : starredOnly && !searching ? <Star/> : <FileText/>}</span><h3>{searching ? "No matching notes" : starredOnly ? "No starred notes here yet" : nav === "overview" ? "Start your AI memory" : "Your collection is ready"}</h3><p>{searching ? "Try another search or clear your filters." : starredOnly ? "Select the star on a note to mark it as one of your usual notes." : "Write your first note, or start from a template."}</p>{!searching && !starredOnly && <div className="template-chips">{templatesFor(currentCollection?.id, vault.collections).map(t => <button key={t.key} className="template-chip" disabled={!ready} onClick={() => open({ kind: "edit", template: t.key })}>{t.label}</button>)}</div>}{searching || starredOnly ? <button className="button ghost" onClick={clearFilters}>{searching ? "Clear filters" : "Show all notes"}</button> : <button className="button primary" disabled={!ready} onClick={newNote}><Plus size={16}/>New note</button>}</div>}
       </section></main></div>
     {popup?.kind === "edit" && <Editor key={popup.id || "new"} note={activeNote} template={popup.template} initialCollection={currentCollection?.id || vault.collections[0].id} scope={currentCollection?.id} vault={vault} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify}/>}
-    {popup?.kind === "collection" && <NewCollection mutate={mutate} busy={busy} onClose={close} notify={notify}/>}
+    {popup?.kind === "collection" && <CollectionDialog key={popup.id || "new"} collection={vault.collections.find(c => c.id === popup.id)} vault={vault} mutate={mutate} busy={busy} onClose={close} onDeleted={() => { setPopup(null); navigate("overview"); }} notify={notify}/>}
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} initialCollection={currentCollection?.id || vault.collections[0].id} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); setNav("overview"); setQuery(""); setFilter("Session"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
-    {popup?.kind === "account" && <Account name={user || label} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={() => logOut().catch(() => { close(); notify("Sign-out failed. Please try again."); })} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
+    {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}
     {message && <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss message" onClick={() => setMessage("")}><X size={15}/></button></div>}
   </div>;

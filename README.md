@@ -85,6 +85,8 @@ The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency
 - **Guest carry-over and Import from file** use one merge (`mergeVault`): notes, collections and saved contexts (with destination and edits) are added; nothing in the vault is replaced. A note already present (same collection name, title, text and type) is skipped; a changed note is added as a separate note; a saved context with a taken name becomes "Name (2)". A merge that would pass a limit adds nothing. Import from file is in Account and reads files made by Export vault.
 - Note icon picker, character count, context selection controls and context length display.
 - Signed-in users can export the vault as readable JSON via Account. Import from file adds anything in such a file that is missing from the vault, so it also works as a restore. Keep the export private.
+- **Sign-in** uses a Google pop-up and falls back to a same-tab redirect where pop-ups are blocked (some phone and in-app browsers). Account shows the Google name, email and profile picture (allowed in the CSP from `lh3.googleusercontent.com`); the sidebar account box opens it. Signing out shows a short notice that the notes are safe.
+- **Collections** can be renamed, recolored or deleted with the pencil next to a collection title. Deleting moves its notes to another collection (the default) or deletes them, removing them from saved contexts; the last collection can't be deleted.
 - **Delete my data** (Account): type DELETE and confirm with Google; the vault document is deleted, then the Firebase sign-in, and the page returns to the guest workspace. It can't be undone.
 - Hosting adds basic anti-framing, MIME-sniffing and referrer headers without changing Google popup authentication configuration.
 

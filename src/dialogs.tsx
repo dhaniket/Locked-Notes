@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { blank, colors, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, defaultSessionTitle, formatContext, handoffPrompt, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
-import { copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
+import { Avatar, copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 export type Mutate = (action: Action) => Promise<boolean>;
 /** Shown in a dialog's footer when closing would lose unsaved changes. */
 function DiscardBar({ className = "modal-foot", message = "Discard your changes?", onKeep, onDiscard }: { className?: string; message?: string; onKeep: () => void; onDiscard: () => void }) {
@@ -98,16 +98,53 @@ export function Editor({ note, vault, initialCollection, scope, template, mutate
       : <div className="modal-foot"><button className="button ghost" type="button" onClick={requestClose}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Saving…" : "Save note"}</button></div>}</form>
   </Modal>;
 }
-export function NewCollection({ mutate, onClose, busy, notify }: { mutate: Mutate; onClose: () => void; busy: boolean; notify: (msg: string) => void }) {
-  const [name, setName] = useState("");
-  const [color, setColor] = useState<Note["color"]>("violet");
-  return <Modal title="New collection" description="Group notes for a project, topic, or recurring chat." onClose={onClose}>
-    <form onSubmit={async e => { e.preventDefault(); if (name.trim() && await mutate({ kind: "collection", name: name.trim(), color })) { notify("Collection created."); onClose(); } }}><div className="form-body">
+/** New collection, or edit one: rename, recolor, or delete it (its notes move to another collection or are deleted). */
+export function CollectionDialog({ collection, vault, mutate, onClose, onDeleted, busy, notify }: { collection?: Vault["collections"][number]; vault: Vault; mutate: Mutate; onClose: () => void; onDeleted: () => void; busy: boolean; notify: (msg: string) => void }) {
+  const [name, setName] = useState(collection?.name ?? "");
+  const [color, setColor] = useState<Note["color"]>(collection?.color ?? "violet");
+  const [deleting, setDeleting] = useState(false);
+  const others = vault.collections.filter(c => c.id !== collection?.id);
+  const count = collection ? vault.notes.filter(n => n.collectionId === collection.id).length : 0;
+  const [keepNotes, setKeepNotes] = useState(true);
+  const [moveTo, setMoveTo] = useState(others[0]?.id ?? "");
+  const unchanged = !!collection && name.trim() === collection.name && color === collection.color;
+  async function save() {
+    if (!name.trim()) return;
+    if (!collection) { if (await mutate({ kind: "collection", name: name.trim(), color })) { notify("Collection created."); onClose(); } return; }
+    if (unchanged) { onClose(); return; }
+    if (await mutate({ kind: "edit-collection", id: collection.id, name: name.trim(), color })) { notify("Collection updated."); onClose(); }
+  }
+  async function remove() {
+    if (!collection) return;
+    const move = count > 0 && keepNotes;
+    if (await mutate({ kind: "remove-collection", id: collection.id, ...(move && { moveTo }) })) {
+      const target = others.find(c => c.id === moveTo)?.name;
+      notify(count === 0 ? "Collection deleted." : move ? "Collection deleted. Its notes moved to " + target + "." : "Collection and its " + (count === 1 ? "note" : count + " notes") + " deleted.");
+      onDeleted();
+    }
+  }
+  const lastOne = !!collection && others.length === 0;
+  return <Modal title={collection ? "Edit collection" : "New collection"} description={collection ? "Rename it or change its color. Its notes and saved contexts stay linked." : "Group notes for a project, topic, or recurring chat."}
+    onClose={() => { if (deleting) setDeleting(false); else onClose(); }}
+    headerAction={collection && !deleting && <button type="button" className="button delete-context" disabled={busy || lastOne} title={lastOne ? "Your vault needs at least one collection." : undefined} onClick={() => setDeleting(true)}><Trash2 size={15}/>Delete collection</button>}>
+    {deleting && collection && <div className="confirm-bar collection-delete" role="alert">
+      <span>Delete “{collection.name}”?{count > 0 && " It has " + (count === 1 ? "1 note." : count + " notes.")}</span>
+      {count > 0 && <div className="collection-choice">
+        <label><input type="radio" name="notes-choice" checked={keepNotes} onChange={() => setKeepNotes(true)}/>Move the notes to
+          <span className="select-wrap"><select aria-label="Move notes to" value={moveTo} onChange={e => { setMoveTo(e.target.value); setKeepNotes(true); }}>{others.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={14}/></span></label>
+        <label><input type="radio" name="notes-choice" checked={!keepNotes} onChange={() => setKeepNotes(false)}/>Delete the notes too</label>
+        {!keepNotes && <small>Saved contexts lose these notes, and a context left with no notes is removed.</small>}
+      </div>}
+      <span className="foot-actions"><button className="button ghost" disabled={busy} onClick={() => setDeleting(false)} autoFocus>Keep it</button><button className="button danger" disabled={busy} onClick={remove}><Trash2 size={16}/>{count > 0 && !keepNotes ? "Delete collection and notes" : "Delete collection"}</button></span>
+    </div>}
+    <form onSubmit={e => { e.preventDefault(); void save(); }}><div className="form-body">
     <label>Collection name<input required maxLength={45} autoFocus placeholder="e.g. Backend interview prep" value={name} onChange={e => setName(e.target.value)}/></label>
-    <fieldset><legend>Collection color</legend><div className="swatches">{colors.map(c => <button key={c} aria-label={c} type="button" aria-pressed={color === c} className={"swatch " + c} onClick={() => setColor(c)}>{color === c && <Check size={15}/>}</button>)}</div></fieldset></div>
-    <div className="modal-foot"><button type="button" className="button ghost" onClick={onClose}>Cancel</button><button className="button primary" disabled={!name.trim() || busy}>Create collection</button></div></form>
+    <fieldset><legend>Collection color</legend><div className="swatches">{colors.map(c => <button key={c} aria-label={c} type="button" aria-pressed={color === c} className={"swatch " + c} onClick={() => setColor(c)}>{color === c && <Check size={15}/>}</button>)}</div></fieldset>
+    {lastOne && <p className="form-tip"><LockKeyhole size={16}/>This is your only collection, so it can't be deleted. Create another one first.</p>}</div>
+    <div className="modal-foot"><button type="button" className="button ghost" onClick={onClose}>Cancel</button><button className="button primary" disabled={!name.trim() || busy || deleting}>{collection ? "Save" : "Create collection"}</button></div></form>
   </Modal>;
 }
+
 export function Builder({ vault, initialCollection, initialIds, initialBundle, mutate, busy, guest, notify, onClose }: { guest: boolean; vault: Vault; initialCollection?: string; initialIds?: string[]; initialBundle?: string; mutate: Mutate; busy: boolean; notify: (msg: string) => void; onClose: () => void }) {
   const bundles = vault.bundles ?? [];
   const startBundle = bundles.find(b => b.id === initialBundle);
@@ -326,7 +363,7 @@ export function Handoff({ vault, initialCollection, mutate, onClose, onSaved, bu
       : <div className="modal-foot">{text.trim() && <button className="text-link foot-left" type="button" disabled={busy} onClick={() => setDiscarding(true)}>Don't save</button>}<button className="button primary" disabled={busy}>{busy ? "Saving…" : "Done"}</button></div>}</form>
   </Modal>;
 }
-export function Account({ name, ready, busy, onExport, onImport, onSignOut, onDelete, onClose }: { name: string; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+export function Account({ name, email, photo, ready, busy, onExport, onImport, onSignOut, onDelete, onClose }: { name: string; email?: string | null; photo?: string | null; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState("");
   const [importError, setImportError] = useState("");
@@ -349,8 +386,9 @@ export function Account({ name, ready, busy, onExport, onImport, onSignOut, onDe
     catch (err) { setError(err instanceof Error ? err.message : "Deletion didn't finish. Please try again."); setWorking(false); }
   }
   const cancel = () => { setConfirming(false); setTyped(""); setError(""); };
-  return <Modal title="Your account" description={name} onClose={() => { if (!working) onClose(); }}>
+  return <Modal title="Your account" description="Signed in with Google" onClose={() => { if (!working) onClose(); }}>
     <div className="guide">
+      <div className="account-id"><span className="account-avatar large"><Avatar photo={photo} size={46}/></span><section><h3>{name}</h3>{email && email !== name && <p>{email}</p>}</section></div>
       <p>Your notes are saved in your private workspace. Sign in with the same Google account to access them on another device.</p>
       <p>Export a JSON copy of your vault for portability. This file contains your notes in readable text; keep it private. Import a file to add anything in it that isn't already in your vault; nothing here is replaced.</p>
       <div className="account-files"><button className="button secondary" disabled={!ready || busy} onClick={onExport}><Download size={15}/>Export vault</button><button className="button secondary" disabled={!ready || busy} onClick={() => fileRef.current?.click()}><Upload size={15}/>Import from file</button><input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => void pick(e.target.files?.[0])}/></div>

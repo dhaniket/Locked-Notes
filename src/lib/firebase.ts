@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
-import { connectAuthEmulator, deleteUser, getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signOut } from "firebase/auth";
+import { connectAuthEmulator, deleteUser, getAuth, getRedirectResult, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 
 const env = import.meta.env;
 export const emulate = env.DEV && env.VITE_USE_FIREBASE_EMULATORS === "true";
@@ -25,9 +25,40 @@ if (emulate && auth) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
 }
 
+const redirectKey = "locked-notes.redirect";
+const cancelled = new Set(["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"]);
+function signInMessage(code: string | undefined) {
+  if (code === "auth/network-request-failed") return "You seem to be offline. Check your connection and try again.";
+  if (code === "auth/too-many-requests") return "Too many sign-in attempts. Wait a minute and try again.";
+  if (code === "auth/unauthorized-domain") return "Google sign-in isn't allowed on this web address.";
+  return "Google sign-in couldn't finish. Please try again.";
+}
+
+/** Signs in with a Google pop-up. Where pop-ups are blocked or unsupported (some phone and in-app browsers),
+    it opens Google in the same tab instead. Closing the Google window is not an error. */
 export async function googleSignIn() {
   if (!auth) throw new Error("Google sign-in isn't set up on this copy of the site yet. Add Firebase settings to .env.local; see README.md.");
-  await signInWithPopup(auth, new GoogleAuthProvider());
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code && cancelled.has(code)) return;
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      try { sessionStorage.setItem(redirectKey, "yes"); } catch {}
+      await signInWithRedirect(auth, new GoogleAuthProvider());
+      return;
+    }
+    throw new Error(signInMessage(code));
+  }
+}
+
+/** After a same-tab sign-in, returns a message if it failed. Only asks Firebase when a redirect was started here. */
+export async function finishRedirect(): Promise<string | null> {
+  try { if (!auth || sessionStorage.getItem(redirectKey) !== "yes") return null; sessionStorage.removeItem(redirectKey); } catch { return null; }
+  try { await getRedirectResult(auth); return null; }
+  catch (error) {
+    const code = (error as { code?: string })?.code;
+    return code && cancelled.has(code) ? null : signInMessage(code);
+  }
 }
 
 export async function logOut() {

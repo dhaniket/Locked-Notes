@@ -277,6 +277,31 @@ test("imports that pass a limit or aren't exports are refused", () => {
   assert.deepEqual(parseExport(exportVault(extra)), extra);
 });
 
+test("collections can be renamed, and deleted with their notes moved or deleted", () => {
+  let vault = applyAction(emptyVault(), { kind: "collection", name: "Work", color: "blue" });
+  const work = vault.collections.at(-1).id;
+  vault = applyAction(vault, { kind: "create", fields: note("Role", "Backend.", work) });
+  vault = applyAction(vault, { kind: "create", fields: note("Me", "Hi.") });
+  vault = applyAction(vault, { kind: "bundle", name: "Only work", noteIds: [vault.notes.find(n => n.title === "Role").id] });
+  vault = applyAction(vault, { kind: "bundle", name: "Both", noteIds: vault.notes.map(n => n.id) });
+  const renamed = applyAction(vault, actionSchema.parse({ kind: "edit-collection", id: work, name: "Job", color: "gold" }));
+  assert.deepEqual(renamed.collections.at(-1), { id: work, name: "Job", color: "gold" });
+  assert.equal(renamed.notes.find(n => n.title === "Role").collectionId, work);
+  assert.throws(() => applyAction(vault, { kind: "edit-collection", id: work, name: "general", color: "blue" }), /already exists/);
+  const moved = applyAction(vault, actionSchema.parse({ kind: "remove-collection", id: work, moveTo: "general" }));
+  assert.deepEqual(moved.collections.map(c => c.id), ["general"]);
+  assert.equal(moved.notes.length, 2);
+  assert.ok(moved.notes.every(n => n.collectionId === "general"));
+  assert.equal(moved.bundles.length, 2);
+  assert.throws(() => applyAction(vault, { kind: "remove-collection", id: work, moveTo: work }), /another collection/);
+  const deleted = applyAction(vault, actionSchema.parse({ kind: "remove-collection", id: work }));
+  assert.deepEqual(deleted.notes.map(n => n.title), ["Me"]);
+  assert.deepEqual(deleted.bundles.map(b => b.name), ["Both"]);
+  assert.equal(deleted.bundles[0].noteIds.length, 1);
+  assert.equal(vaultSchema.safeParse(deleted).success, true);
+  assert.throws(() => applyAction(deleted, { kind: "remove-collection", id: "general" }), /at least one collection/);
+});
+
 test("templates are valid notes once their blanks are filled in", () => {
   const collections = new Set(starterVault().collections.map(c => c.id));
   for (const t of templates) {
