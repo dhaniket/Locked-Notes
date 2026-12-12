@@ -483,6 +483,30 @@ function applyChange(base: string, changed: string, target: string): string | nu
     First the note changes (base → next) are applied to the edited text, so every edit stays where it is;
     if that can't be placed, the edits are applied to the new text instead. Returns null when neither works,
     e.g. the person edited a note that was then removed. */
+/** What Copy gives for a saved context with private details hidden, as in the context builder: its notes formatted for
+    the destination, with the person's preview edits carried over. Edits belong to the saved destination, so asking for
+    another destination gives the plain formatted notes. stale: the edits couldn't be carried over to the current notes,
+    so the edited text is used as it was saved. Used by the MCP server. */
+export function savedContextText(vault: Vault, bundle: Bundle, target: Target = bundle.target ?? "chat"): { text: string; stale: boolean } {
+  const selected = bundle.noteIds.map(id => vault.notes.find(n => n.id === id)).filter((n): n is Note => !!n);
+  const content = formatContext(selected, vault.collections, target, true);
+  const edit = bundle.edit;
+  if (!edit || target !== (bundle.target ?? "chat")) return { text: content, stale: false };
+  const allSecrets = vault.notes.flatMap(n => [...privateValues(n.title), ...privateValues(n.text)]);
+  if (edit.revealed && allSecrets.length) {
+    const marked = formatMarked(selected, vault.collections, target);
+    const revealedNow = unmark(marked);
+    const rev = edit.base === revealedNow ? edit.text : rebaseEdit(edit.base, edit.text, revealedNow);
+    let text = rev === null ? hideValues(edit.text, allSecrets) : hideRevealedEdit(marked, rev, allSecrets);
+    if (content.endsWith(placeholderNote) && !text.includes(placeholderNote)) text += "\n\n" + placeholderNote;
+    return { text, stale: rev === null };
+  }
+  const secrets = selected.flatMap(n => [...privateValues(n.title), ...privateValues(n.text)]);
+  const rebased = edit.base === content ? edit.text : rebaseEdit(edit.base, edit.text, content);
+  const text = rebased ?? edit.text;
+  return { text: secrets.length ? hideValues(text, secrets) : text, stale: rebased === null };
+}
+
 export function rebaseEdit(base: string, mine: string, next: string): string | null {
   if (mine === base) return next;
   if (next === base) return mine;

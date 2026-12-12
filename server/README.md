@@ -2,7 +2,20 @@
 
 A remote [MCP](https://modelcontextprotocol.io) server that lets Claude and ChatGPT work with a person's Locked Notes vault. It shares its rules with the website through `../src/lib/vault.ts` and stores data in the same Firestore document, `vaults/{uid}`.
 
-**Status: Phase 1.** Runs locally against the Firestore emulator only, with one read-only tool (`vault_overview`) and a local test user instead of sign-in. OAuth sign-in (Phase 4) and deployment to Cloud Run (Phase 5) come later.
+**Status: Phase 2.** Runs locally against the Firestore emulator only, with a local test user instead of sign-in. OAuth sign-in (Phase 4) and deployment to Cloud Run (Phase 5) come later.
+
+## Tools
+
+All tools are read-only so far. Private details (`[[value]]` in notes) are always returned as placeholders such as `[PRIVATE]` or `[CLIENT]`, and searching never matches them.
+
+| Tool | What it does |
+| --- | --- |
+| `vault_overview` | Collections with note counts, saved contexts, recent handoffs, starred notes |
+| `search_notes` | Notes by words, collection, type (preference, background, instruction, handoff) or star; newest first |
+| `get_note` | One note in full |
+| `list_contexts` | Saved contexts with their destinations |
+| `get_context` | A saved context exactly as Copy gives it on the website (`savedContextText` in the shared core): formatted for its destination, with the user's edits |
+| `get_latest_handoff` | The newest chat handoff, ready to continue, plus older ones |
 
 ## Run it locally
 

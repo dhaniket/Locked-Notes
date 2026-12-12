@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, handoffLimit, handoffTitle, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
+import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, handoffLimit, handoffTitle, savedContextText, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
 
 test("note edits, stars and deletes affect only the chosen note", () => {
   const start = starterVault();
@@ -344,6 +344,24 @@ test("an unnamed handoff is titled from its Goal, or else the date and time", ()
   assert.ok(long.length <= 81 && long.endsWith("…"));
   assert.match(handoffTitle("Please write a handoff summary of this conversation.", when), /^Handoff, .*2026, .*32/);
   assert.match(handoffTitle("Goal:\n", when), /^Handoff, /);
+});
+
+test("a saved context's copied text keeps preview edits and hides private details, like the builder", () => {
+  let vault = applyAction(emptyVault(), { kind: "create", fields: note("Client", "We build for [[CLIENT: Acme Corp]].") });
+  vault = applyAction(vault, { kind: "create", fields: note("Style", "Short answers.") });
+  const client = vault.notes.find(n => n.title === "Client"), style = vault.notes.find(n => n.title === "Style");
+  vault = applyAction(vault, { kind: "bundle", name: "Work", noteIds: [client.id], target: "project" });
+  const plain = savedContextText(vault, vault.bundles[0]);
+  assert.deepEqual(plain, { text: formatContext([client], vault.collections, "project", true), stale: false });
+  assert.doesNotMatch(plain.text, /Acme/);
+  const edited = plain.text + "\nAlways mention Acme Corp deadlines.";
+  vault = applyAction(vault, { kind: "bundle", id: vault.bundles[0].id, name: "Work", noteIds: [client.id, style.id], target: "project", edit: { text: edited, base: plain.text } });
+  const now = savedContextText(vault, vault.bundles[0]);
+  assert.equal(now.stale, false);
+  assert.match(now.text, /Always mention \[CLIENT\] deadlines\./);
+  assert.match(now.text, /Short answers\./);
+  assert.doesNotMatch(now.text, /Acme/);
+  assert.equal(savedContextText(vault, vault.bundles[0], "chat").text, formatContext([client, style], vault.collections, "chat", true));
 });
 
 test("templates are valid notes once their blanks are filled in", () => {
