@@ -60,6 +60,8 @@ The checks use only the `demo-locked-notes` emulator project, so they need no se
 
 **Deploy:** after all three checks pass on a push to `main`, the **Deploy website** job builds a fresh `dist/` and runs `firebase deploy --only hosting`. Firestore rules are not deployed automatically: deploy them by hand with `firebase deploy --only firestore:rules` when they change.
 
+**MCP server:** after the same three checks, the **Deploy MCP server** job builds `server/Dockerfile` and deploys it to Cloud Run (`asia-south1`), only when `server/` or `src/lib/vault.ts` changed. Its cost limits and one-time Google Cloud setup are in [server/README.md](server/README.md#deploy-cloud-run). It also needs `VITE_MCP_SERVER_URL` in the `production` environment; the website uses the same value to reach the server from `/connect`.
+
 One-time setup in the GitHub repository, under **Settings > Environments > New environment**, named `production`:
 
 - **Environment variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` and `VITE_RECAPTCHA_SITE_KEY`, with the same values as your local `.env`. These are public in the browser anyway. Optionally add `VITE_MCP_SERVER_URL` once the server is deployed. Never add `VITE_APPCHECK_DEBUG_TOKEN`.

@@ -1,0 +1,7 @@
+# Only the server and the shared core go into the image (see server/Dockerfile). Everything else stays out,
+# above all secrets and local installs.
+**
+!server/package.json
+!server/package-lock.json
+!server/src/**
+!src/lib/vault.ts

@@ -7,26 +7,33 @@
 // access token and a refresh token.
 //
 // Firestore (server-only, the security rules deny all client access):
-//   oauthClients/{clientId}            registered apps
+//   oauthClients/{clientId}            registered apps (removed after a day unless someone connects with it)
 //   oauthRequests/{hash(requestId)}    pending sign-ins (10 minutes)
 //   oauthCodes/{hash(code)}            one-time codes (5 minutes, deleted when used)
 //   oauthSecrets/{hash(refreshToken)}  refresh tokens (90 days, replaced on every use)
+//   oauthStats/{YYYY-MM-DD}            registrations that day, for the daily cap
+// Each of these has a deleteAt date. Firestore TTL policies on deleteAt remove expired records by themselves
+// (within a day or so); expiry is still checked here, so a record waiting for deletion is never accepted.
 // Visible to the person on the website (Account > Connected apps), which may delete it to disconnect:
 //   users/{uid}/connections/{clientId} one per app; every token carries its version, so disconnecting or reconnecting
 //                                      invalidates older tokens at once.
 import { Router, type Response } from "express";
 import { getAuth } from "firebase-admin/auth";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { z } from "zod";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { resourceOf, scopes, supportedScopes, type Config } from "./config.ts";
+import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError, TooManyRequestsError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { limitsOf, resourceOf, scopes, supportedScopes, type Config } from "./config.ts";
 import { firestore } from "./store.ts";
 import { hash, randomToken, signAccessToken, verifyAccessToken } from "./tokens.ts";
 
 const minutes = (n: number) => n * 60_000;
+const day = 86_400_000;
+/** When Firestore's TTL policy may delete a record. */
+const deleteAt = (ms: number) => Timestamp.fromMillis(ms);
 const accessSeconds = 3600;
 const refreshDays = 90;
 /** Firestore rejects undefined values. */
@@ -34,9 +41,9 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const sameUrl = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
 
-type PendingRequest = { clientId: string; clientName: string; redirectUri: string; codeChallenge: string; state: string | null; scopes: string[]; resource: string; expiresAt: number };
-type Code = { uid: string; clientId: string; clientName: string; redirectUri: string; codeChallenge: string; scopes: string[]; resource: string; expiresAt: number };
-type Secret = { uid: string; clientId: string; version: number; expiresAt: number };
+type PendingRequest = { clientId: string; clientName: string; redirectUri: string; codeChallenge: string; state: string | null; scopes: string[]; resource: string; expiresAt: number; deleteAt: Timestamp };
+type Code = { uid: string; clientId: string; clientName: string; redirectUri: string; codeChallenge: string; scopes: string[]; resource: string; expiresAt: number; deleteAt: Timestamp };
+type Secret = { uid: string; clientId: string; version: number; expiresAt: number; deleteAt: Timestamp };
 export type Connection = { clientId: string; clientName: string; redirectHost: string; scopes: string[]; createdAt: number; lastUsedAt: number; version: number };
 
 const db = () => firestore();
@@ -57,7 +64,9 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
     getClient: async clientId => {
       if (!/^[\w-]{1,100}$/.test(clientId)) return undefined;
       const snapshot = await db().collection("oauthClients").doc(clientId).get();
-      return snapshot.exists ? snapshot.data() as OAuthClientInformationFull : undefined;
+      if (!snapshot.exists) return undefined;
+      const { deleteAt: _, ...client } = snapshot.data()!;
+      return client as OAuthClientInformationFull;
     },
     registerClient: async client => {
       // Only https redirects, or loopback http for apps on the person's own computer (such as Claude Code).
@@ -66,7 +75,16 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
         if (!(url.protocol === "https:" || (url.protocol === "http:" && loopback.has(url.hostname)))) throw new InvalidClientMetadataError("redirect_uris must use https (or http on localhost).");
       }
       const full = plain({ ...client, client_name: clientName(client as OAuthClientInformationFull) }) as OAuthClientInformationFull;
-      await db().collection("oauthClients").doc(full.client_id).set(full);
+      // A daily cap for the whole server, so bots can't fill Firestore with registrations.
+      const today = new Date().toISOString().slice(0, 10);
+      const statsRef = db().collection("oauthStats").doc(today);
+      await db().runTransaction(async tx => {
+        const count = ((await tx.get(statsRef)).data()?.registrations as number | undefined) ?? 0;
+        if (count >= limitsOf(this.config).registrationsPerDay) throw new TooManyRequestsError("Too many new apps today. Try again tomorrow.");
+        tx.set(statsRef, { registrations: count + 1, deleteAt: deleteAt(Date.now() + 2 * day) });
+        // Removed after a day unless someone connects with it (see exchangeAuthorizationCode).
+        tx.set(db().collection("oauthClients").doc(full.client_id), { ...full, deleteAt: deleteAt(Date.now() + day) });
+      });
       return full;
     }
   };
@@ -79,7 +97,8 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
     const id = randomToken();
     const request: PendingRequest = {
       clientId: client.client_id, clientName: clientName(client), redirectUri: params.redirectUri, codeChallenge: params.codeChallenge,
-      state: params.state ?? null, scopes: (params.scopes ?? []).filter(s => supportedScopes.includes(s)), resource: this.resource, expiresAt: Date.now() + minutes(10)
+      state: params.state ?? null, scopes: (params.scopes ?? []).filter(s => supportedScopes.includes(s)), resource: this.resource,
+      expiresAt: Date.now() + minutes(10), deleteAt: deleteAt(Date.now() + minutes(10))
     };
     await db().collection("oauthRequests").doc(hash(id)).set(request);
     res.redirect(302, this.config.webOrigin + "/connect?request=" + encodeURIComponent(id));
@@ -108,6 +127,8 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
       };
       tx.delete(codeRef);
       tx.set(ref, connection);
+      // Someone connected with this app, so keep its registration.
+      tx.update(db().collection("oauthClients").doc(client.client_id), { deleteAt: FieldValue.delete() });
       return this.issue(tx, data.uid, connection, data.scopes);
     });
   }
@@ -134,7 +155,8 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
     const scope = granted.join(" ");
     const access_token = signAccessToken({ iss: this.config.publicUrl.href, aud: this.resource, sub: uid, client_id: connection.clientId, scope, ver: connection.version, iat: now, exp: now + accessSeconds }, this.config.tokenSecret);
     const refresh_token = randomToken();
-    const secret: Secret = { uid, clientId: connection.clientId, version: connection.version, expiresAt: Date.now() + refreshDays * 86_400_000 };
+    const expiresAt = Date.now() + refreshDays * day;
+    const secret: Secret = { uid, clientId: connection.clientId, version: connection.version, expiresAt, deleteAt: deleteAt(expiresAt) };
     tx.set(db().collection("oauthSecrets").doc(hash(refresh_token)), secret);
     return { access_token, token_type: "bearer", expires_in: accessSeconds, refresh_token, scope };
   }
@@ -194,7 +216,8 @@ export function approvalRouter(config: Config) {
       // Reading is always included; writing and private details only if the person ticked them.
       const granted = [scopes.read, ...[scopes.write, scopes.privateRead].filter(s => body.data.scopes.includes(s))];
       const code = randomToken();
-      const stored: Code = { uid, clientId: data.clientId, clientName: data.clientName, redirectUri: data.redirectUri, codeChallenge: data.codeChallenge, scopes: granted, resource: data.resource, expiresAt: Date.now() + minutes(5) };
+      const expiresAt = Date.now() + minutes(5);
+      const stored: Code = { uid, clientId: data.clientId, clientName: data.clientName, redirectUri: data.redirectUri, codeChallenge: data.codeChallenge, scopes: granted, resource: data.resource, expiresAt, deleteAt: deleteAt(expiresAt) };
       tx.set(db().collection("oauthCodes").doc(hash(code)), stored);
       return withParams(data.redirectUri, { code, state: data.state });
     });

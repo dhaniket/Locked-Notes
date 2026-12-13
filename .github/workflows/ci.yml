@@ -1,6 +1,7 @@
 # CI/CD for Locked Notes.
 # CI (every push to main and every pull request): three checks run side by side on fresh Linux machines.
-# CD (pushes to main only): once all three pass, build the website and deploy it to Firebase Hosting.
+# CD (pushes to main only): once all three pass, deploy the website to Firebase Hosting and, when it changed,
+#     the MCP server to Cloud Run.
 
 name: CI/CD
 
@@ -67,6 +68,8 @@ jobs:
       - run: npm ci
         working-directory: server
       - run: npm run typecheck
+        working-directory: server
+      - run: npm run build                        # the bundle the container runs
         working-directory: server
       - run: npm test                             # starts the emulators with the demo project, runs the tests, stops them
         working-directory: server
@@ -149,3 +152,84 @@ jobs:
       - run: npm install --global firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }}
       # Website only. Firestore rules stay a manual deploy, so a pushed mistake can't open up the database.
       - run: firebase deploy --only hosting --project lockednotes --non-interactive
+
+  # CD for the MCP server: build its container, store it in Artifact Registry and run it on Cloud Run.
+  # Only when the server (or the core it shares with the website) changed since the last push.
+  deploy-server:
+    name: Deploy MCP server
+    needs: [web, server, rules]
+    # Also from the Actions tab's "Run workflow" button, to redeploy the server by hand.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.VITE_MCP_SERVER_URL }}/health
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
+    env:
+      REGION: asia-south1                         # same region as the Firestore database
+      SERVICE: locked-notes-mcp
+      IMAGE: asia-south1-docker.pkg.dev/lockednotes/locked-notes/mcp-server:${{ github.sha }}
+      RUNTIME_ACCOUNT: mcp-server@lockednotes.iam.gserviceaccount.com
+      PUBLIC_URL: ${{ vars.VITE_MCP_SERVER_URL }} # the website and the server share one setting for the address
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0                          # full history, to compare with the previous push
+      - name: Did the server change?
+        id: changes
+        run: |
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"   # manual run, or no previous push to compare with
+          elif git diff --quiet "$before" "$GITHUB_SHA" -- server src/lib/vault.ts .dockerignore; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"; echo "The server didn't change; nothing to deploy."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check the server settings are filled
+        if: steps.changes.outputs.deploy == 'true'
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          missing=0
+          for name in PUBLIC_URL GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT; do
+            if [ -z "${!name}" ]; then echo "::error::Missing ${name/PUBLIC_URL/VITE_MCP_SERVER_URL} in the production environment"; missing=1; fi
+          done
+          exit $missing
+      - name: Sign in to Google Cloud as the deploy account (keyless)
+        if: steps.changes.outputs.deploy == 'true'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+        if: steps.changes.outputs.deploy == 'true'
+      - name: Build and store the container
+        if: steps.changes.outputs.deploy == 'true'
+        run: |
+          gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
+          docker build -f server/Dockerfile -t "$IMAGE" .
+          docker push "$IMAGE"
+      # The cost limits live here: one instance at most, none while idle, CPU only while answering a request.
+      # TOKEN_SECRET comes from Secret Manager and is never seen by GitHub.
+      - name: Deploy to Cloud Run
+        if: steps.changes.outputs.deploy == 'true'
+        run: |
+          gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --service-account "$RUNTIME_ACCOUNT" \
+            --min-instances 0 --max-instances 1 --concurrency 40 --cpu 1 --memory 512Mi --timeout 30 --cpu-throttling \
+            --set-env-vars "PUBLIC_URL=$PUBLIC_URL,WEB_ORIGIN=https://lockednotes.web.app,TRUST_PROXY=true,GCLOUD_PROJECT=lockednotes" \
+            --set-secrets "TOKEN_SECRET=mcp-token-secret:latest" \
+            --quiet
+      - name: Check it answers
+        if: steps.changes.outputs.deploy == 'true'
+        run: |
+          status=$(curl -s -o /dev/null -w "%{http_code}" "$PUBLIC_URL/health")
+          if [ "$status" = "403" ]; then echo "::error::The server isn't public yet: allow public access on the Cloud Run service (see server/README.md), then re-run this job."; exit 1; fi
+          [ "$status" = "200" ] || { echo "::error::$PUBLIC_URL/health answered $status"; exit 1; }

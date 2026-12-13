@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createApp } from "../src/app.ts";
 import type { Config } from "../src/config.ts";
 import { changeVault, firestore, readVault } from "../src/store.ts";
+import { hash } from "../src/tokens.ts";
 
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST, "Run with the Auth and Firestore emulators.");
 const listener = createHttpServer();
@@ -269,4 +270,71 @@ test("get_latest_handoff returns the newest handoff ready to continue, and lists
   assert.match(latest, /Other recent handoffs[\s\S]*- Old chat \(saved /);
   assert.match(body(await (await mcpClient((await connectApp()).tokens.access_token)).callTool({ name: "get_latest_handoff", arguments: {} })), /^No handoffs are saved yet/);
   await client.close();
+});
+
+/** A second copy of the app with small limits; tokens from the main app work on it (same PUBLIC_URL and secret). */
+async function limitedApp(limits: Config["limits"]) {
+  const server = createHttpServer(createApp({ ...config, limits }));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  after(() => server.close());
+  return "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+}
+
+test("each person gets a limited number of MCP requests a minute; others are unaffected", async () => {
+  const limited = await limitedApp({ mcpPerMinute: 2 });
+  const [alice, bob] = [await connectApp(), await connectApp()];
+  const call = (token: string) => fetch(limited + "/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + token }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal((await call(alice.tokens.access_token)).status, 200);
+  assert.equal((await call(alice.tokens.access_token)).status, 200);
+  const blocked = await call(alice.tokens.access_token);
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json() as { error: string }).error, /Too many requests/);
+  assert.equal((await call(bob.tokens.access_token)).status, 200);
+});
+
+test("the /connect page's calls are limited per visitor", async () => {
+  const limited = await limitedApp({ approvalsPerMinute: 2 });
+  const statuses = [];
+  for (let i = 0; i < 3; i++) statuses.push((await fetch(limited + "/oauth/request/unknown")).status);
+  assert.deepEqual(statuses, [404, 404, 429]);
+});
+
+test("new app registrations stop at the daily cap", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const count = ((await firestore().doc("oauthStats/" + today).get()).data()?.registrations as number | undefined) ?? 0;
+  const limited = await limitedApp({ registrationsPerDay: count + 1 });
+  const register = () => fetch(limited + "/register", json("POST", { client_name: "Bot", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }));
+  assert.equal((await register()).status, 201);
+  const refused = await register();
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json() as { error: string }).error, "too_many_requests");
+});
+
+test("temporary sign-in records carry a deleteAt date for Firestore's TTL clean-up", async () => {
+  const { Timestamp } = await import("firebase-admin/firestore");
+  const clientId = await registerApp();
+  const client = await firestore().doc("oauthClients/" + clientId).get();
+  assert.ok(client.get("deleteAt") instanceof Timestamp);
+  const { requestId } = await startSignIn(clientId);
+  const pending = await firestore().doc("oauthRequests/" + hash(requestId)).get();
+  assert.ok(pending.exists);
+  assert.ok(pending.get("deleteAt") instanceof Timestamp);
+  // Once someone connects with the app, its registration is kept.
+  const app = await connectApp();
+  assert.equal((await firestore().doc("oauthClients/" + app.clientId).get()).get("deleteAt"), undefined);
+  assert.ok((await firestore().collection("oauthSecrets").where("clientId", "==", app.clientId).get()).docs.every(d => d.get("deleteAt") instanceof Timestamp));
+});
+
+test("online, only PUBLIC_URL's host is accepted", async () => {
+  const server = createHttpServer(createApp({ ...config, publicUrl: new URL("https://mcp.example.test") }, "0.0.0.0"));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const statusFor = (host: string) => new Promise<number>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path: "/health", headers: { host } }, res => { res.resume(); resolve(res.statusCode!); });
+    req.on("error", reject); req.end();
+  });
+  assert.equal(await statusFor("mcp.example.test"), 200);
+  assert.equal(await statusFor("evil.example"), 403);
+  assert.equal(await statusFor("127.0.0.1:" + port), 403);
 });
