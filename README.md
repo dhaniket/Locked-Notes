@@ -50,7 +50,7 @@ The build type-checks the source and writes the Firebase Hosting files to `dist/
 
 ## CI/CD (GitHub Actions)
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 
 - **Website tests and build:** `npm test`, then `npm run build` (type check plus production build).
 - **MCP server tests:** type check, then the OAuth and tool tests against the Auth and Firestore emulators.

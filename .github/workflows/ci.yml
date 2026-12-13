@@ -1,5 +1,5 @@
 # CI/CD for Locked Notes.
-# CI (every push and pull request): three checks run side by side on fresh Linux machines.
+# CI (every push to main and every pull request): three checks run side by side on fresh Linux machines.
 # CD (pushes to main only): once all three pass, build the website and deploy it to Firebase Hosting.
 
 name: CI/CD
@@ -14,10 +14,11 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch cancels the checks still running for the older one.
+# A new push to a pull request cancels the checks still running for its older commit.
+# Runs on main are never cancelled, so a live deploy can't be stopped halfway.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FIREBASE_TOOLS_VERSION: 15.39.0   # the Firebase CLI version tested locally
