@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Clock, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
 import { actionSchema, applyAction, handoffLimit, countPrivate, typeLabels, emptyVault, mergeVault, parseExport, describeAdded, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
-import { Account, Builder, CollectionDialog, Editor, Guide, Handoff } from "./dialogs";
+import { Account, ActivityDialog, Builder, CollectionDialog, Editor, Guide, Handoff } from "./dialogs";
 import { Avatar, copyText, Modal, Tile } from "./ui";
 
 import type { User } from "firebase/auth";
 import { confirmWithGoogle, finishRedirect, googleSignIn, logOut, removeAccount } from "./lib/firebase";
 
-type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "collection"; id?: string } | { kind: "handoff" | "guide" | "account" | "manual" };
+type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "collection"; id?: string } | { kind: "handoff" | "guide" | "account" | "activity" | "manual" };
 const sessionKey = "locked-notes.demo.v1";
 /** A message to show once the page has switched to the guest workspace (after signing out or deleting the account). */
 const noticeKey = "locked-notes.notice";
@@ -202,6 +202,22 @@ export default function Workspace({ account }: { account: User | null }) {
     const { disconnectApp: disconnect } = await import("./lib/storage");
     await disconnect(account.uid, clientId);
   }, [account]);
+  // Account > AI activity: changes AI apps made, each with Undo. Stable, so the list loads once per opening.
+  const listActivity = useCallback(async () => {
+    if (!account) return [];
+    const { listActivity: list } = await import("./lib/storage");
+    return list(account.uid);
+  }, [account]);
+  async function undoActivity(id: string) {
+    if (!account) throw new Error("Please sign in again.");
+    if (saving.current) throw new Error("Another change is still saving. Try again in a moment.");
+    saving.current = true; setBusy(true);
+    try {
+      const { undoActivity: undo } = await import("./lib/storage");
+      const result = await undo(account.uid, id);
+      setVersion(result.version); setVault(result.data);
+    } finally { saving.current = false; setBusy(false); }
+  }
   /** Import from file: adds what's new from an Export vault file and returns a summary for the Account dialog. */
   async function importFile(file: File) {
     if (file.size > 4 * 1024 * 1024) throw new Error("This file is too large to be a Locked Notes export.");
@@ -269,7 +285,8 @@ export default function Workspace({ account }: { account: User | null }) {
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); navigate("handoffs"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
-    {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} listApps={listApps} disconnectApp={disconnectApp} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
+    {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} listApps={listApps} disconnectApp={disconnectApp} onActivity={() => setPopup({ kind: "activity" })} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
+    {popup?.kind === "activity" && <ActivityDialog listActivity={listActivity} undo={undoActivity} busy={busy} onBack={() => setPopup({ kind: "account" })} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}
     {message && <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss message" onClick={() => setMessage("")}><X size={15}/></button></div>}
   </div>;

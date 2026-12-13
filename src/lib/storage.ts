@@ -1,7 +1,7 @@
-import { connectFirestoreEmulator, getFirestore, collection, doc, deleteDoc, getDocs, runTransaction } from "firebase/firestore/lite";
+import { connectFirestoreEmulator, getFirestore, collection, doc, deleteDoc, getDocs, limit, orderBy, query, runTransaction } from "firebase/firestore/lite";
 import { z } from "zod";
 import { app, auth, emulate } from "./firebase";
-import { actionSchema, applyAction, vaultSchema, emptyVault, type Action, type Vault } from "./vault";
+import { actionSchema, applyAction, changePlanSchema, vaultSchema, emptyVault, type Action, type ChangePlan, type Vault } from "./vault";
 
 const db = app && getFirestore(app);
 if (emulate && db) connectFirestoreEmulator(db, "127.0.0.1", 8080);
@@ -43,10 +43,13 @@ export async function accessVault(uid: string, change?: { version: number; actio
   }).catch(quota);
 }
 
-/** Permanently deletes the signed-in person's vault (notes, collections and saved contexts) and disconnects their AI apps. */
+/** Permanently deletes the signed-in person's vault (notes, collections and saved contexts), disconnects their AI apps
+    and deletes their AI activity. */
 export async function deleteVault(uid: string) {
   if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
   for (const app of await listConnections(uid)) await disconnectApp(uid, app.clientId);
+  const activity = await getDocs(collection(db, "users", uid, "activity")).catch(quota);
+  for (const entry of activity.docs) await deleteDoc(entry.ref).catch(quota);
   await deleteDoc(doc(db, "vaults", uid)).catch(quota);
 }
 
@@ -63,4 +66,31 @@ export async function listConnections(uid: string): Promise<Connection[]> {
 export async function disconnectApp(uid: string, clientId: string) {
   if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
   await deleteDoc(doc(db, "users", uid, "connections", clientId)).catch(quota);
+}
+
+/** A change an AI app made through the MCP server (users/{uid}/activity/{id}), kept for 30 days. */
+export type Activity = { id: string; at: number; clientName: string; tool: string; summary: string; plan: ChangePlan; undone?: boolean };
+
+/** The newest AI activity first. */
+export async function listActivity(uid: string): Promise<Activity[]> {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  const snapshot = await getDocs(query(collection(db, "users", uid, "activity"), orderBy("at", "desc"), limit(50))).catch(quota);
+  return snapshot.docs.map(d => ({ id: d.id, ...d.data() }) as Activity);
+}
+
+/** Undoes one AI change: restores the vault and marks the entry undone in one transaction. */
+export async function undoActivity(uid: string, id: string): Promise<Snapshot> {
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error("Please sign in again.");
+  const vaultRef = doc(db, "vaults", uid), entryRef = doc(db, "users", uid, "activity", id);
+  return runTransaction(db, async tx => {
+    const [vault, entry] = [await tx.get(vaultRef), await tx.get(entryRef)];
+    if (!entry.exists()) throw new Error("This change is no longer in your activity.");
+    if (entry.data().undone) throw new Error("This change was already undone.");
+    if (!vault.exists()) throw new Error("Your vault is empty, so there's nothing to undo.");
+    const current = savedVault.parse(vault.data());
+    const next = { version: current.version + 1, data: applyAction(current.data, { kind: "undo", plan: changePlanSchema.parse(entry.data().plan) }) };
+    tx.set(vaultRef, next);
+    tx.update(entryRef, { undone: true, undoneAt: Date.now() });
+    return next;
+  }).catch(quota);
 }

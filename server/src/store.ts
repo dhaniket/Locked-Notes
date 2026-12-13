@@ -2,11 +2,15 @@
 // The Admin SDK skips the security rules, so every function here takes the signed-in person's uid and touches
 // only that document. Writes use the website's rules: applyAction from the shared core, version + 1, 768 KiB cap.
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { actionSchema, applyAction, emptyVault, vaultSchema, type Action, type Vault } from "../../src/lib/vault.ts";
+import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
+import { actionSchema, applyAction, describeChange, diffVault, emptyVault, isEmptyChange, vaultSchema, type Action, type Vault } from "../../src/lib/vault.ts";
 
 export type Snapshot = { version: number; data: Vault };
 const maxBytes = 768 * 1024;
+/** How long AI activity (and the chance to undo it) is kept; a Firestore TTL policy on deleteAt removes older entries. */
+export const activityDays = 30;
+/** Who made a change, for the person's AI activity list (users/{uid}/activity). */
+export type ChangedBy = { clientId: string; clientName: string; tool: string };
 let db: Firestore | undefined;
 
 /** The Firestore Admin client (emulator when FIRESTORE_EMULATOR_HOST is set). */
@@ -34,8 +38,9 @@ export async function readVault(uid: string): Promise<Snapshot> {
 
 /** Applies a change in a transaction, so a change made at the same time on the website is never overwritten.
     The change is an action, or a function that decides the actions from the vault as it is now (it may run again
-    if the vault changes meanwhile, and may throw an Error to refuse). Every action is checked against the shared schema. */
-export async function changeVault(uid: string, change: Action | ((vault: Vault) => Action | Action[])): Promise<Snapshot> {
+    if the vault changes meanwhile, and may throw an Error to refuse). Every action is checked against the shared schema.
+    With by (an AI app), the same transaction records the change in the person's AI activity, so it can be undone. */
+export async function changeVault(uid: string, change: Action | ((vault: Vault) => Action | Action[]), by?: ChangedBy): Promise<Snapshot> {
   const ref = vaultRef(uid);
   return firestore().runTransaction(async tx => {
     const snapshot = await tx.get(ref);
@@ -45,6 +50,15 @@ export async function changeVault(uid: string, change: Action | ((vault: Vault) 
     const next = { version: current.version + 1, data };
     if (Buffer.byteLength(JSON.stringify(next)) > maxBytes) throw new Error("This vault is full. Shorten or remove a note before saving.");
     tx.set(ref, next);
+    const plan = diffVault(current.data, data);
+    if (by && !isEmptyChange(plan)) {
+      const now = Date.now();
+      // The plan goes through JSON because Firestore rejects undefined values.
+      tx.set(firestore().collection("users").doc(uid).collection("activity").doc(), {
+        at: now, clientId: by.clientId, clientName: by.clientName, tool: by.tool, summary: describeChange(plan),
+        plan: JSON.parse(JSON.stringify(plan)), deleteAt: Timestamp.fromMillis(now + activityDays * 86_400_000)
+      });
+    }
     return next;
   });
 }

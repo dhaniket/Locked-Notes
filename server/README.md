@@ -32,9 +32,9 @@ Private details (`[[value]]` in notes) are always returned as placeholders such 
 
 **Private details stay safe when editing.** The AI only sees placeholders, so a rewrite could save `[PRIVATE]` over the real value. Edits therefore never need the hidden values: `find` must appear exactly once and must not touch a private detail, a whole rewrite is refused for notes with private details, and text containing a placeholder is refused. The AI can add new private details as `[[value]]`.
 
-Every change goes through the website's own `applyAction` in a version + 1 transaction (`changeVault` in `src/store.ts`), with the same limits (500 notes, 100 collections, 50 contexts, 768 KiB).
+Every change goes through the website's own `applyAction` in a version + 1 transaction (`changeVault` in `src/store.ts`), with the same limits (500 notes, 100 collections, 50 contexts, 768 KiB). The same transaction records it in the person's **AI activity** (`users/{uid}/activity/{id}`: app, tool, summary and a before/after plan, deleted after 30 days), where the website offers **Undo**.
 
-**Prompts** (shown in Claude's menu for the connector):
+**Prompts**, for apps that show MCP prompts (the Claude app tested in December 2026 didn't, in its + menu or slash commands). Asking in plain words does the same, because the tools carry the same instructions: "Save a handoff of this chat to Locked Notes", "Continue from my latest Locked Notes handoff".
 
 | Prompt | What it does |
 | --- | --- |
@@ -138,7 +138,7 @@ gcloud artifacts repositories add-iam-policy-binding locked-notes --location=asi
 gcloud iam service-accounts add-iam-policy-binding mcp-server@lockednotes.iam.gserviceaccount.com --member=$DEPLOY --role=roles/iam.serviceAccountUser
 
 # Firestore deletes expired sign-in records by itself.
-for group in oauthClients oauthRequests oauthCodes oauthSecrets oauthStats; do
+for group in oauthClients oauthRequests oauthCodes oauthSecrets oauthStats activity; do
   gcloud firestore fields ttls update deleteAt --collection-group=$group --enable-ttl --async
 done
 ```

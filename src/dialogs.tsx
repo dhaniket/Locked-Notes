@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Info, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { blank, colors, handoffLimit, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, formatContext, handoffPrompt, handoffTitle, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
 import { Avatar, copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
+import type { Activity } from "./lib/storage";
 export type Mutate = (action: Action) => Promise<boolean>;
 /** Shown in a dialog's footer when closing would lose unsaved changes. */
 function DiscardBar({ className = "modal-foot", message = "Discard your changes?", onKeep, onDiscard }: { className?: string; message?: string; onKeep: () => void; onDiscard: () => void }) {
@@ -388,7 +389,40 @@ function ConnectedApps({ listApps, disconnect }: { listApps: () => Promise<Conne
   </section>;
 }
 
-export function Account({ name, email, photo, ready, busy, onExport, onImport, listApps, disconnectApp, onSignOut, onDelete, onClose }: { name: string; email?: string | null; photo?: string | null; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; listApps: () => Promise<ConnectedApp[]>; disconnectApp: (clientId: string) => Promise<void>; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
+/** AI activity: changes AI apps made through Locked Notes in the last 30 days, each with Undo. Opened from Account. */
+export function ActivityDialog({ listActivity, undo, busy, onBack, onClose }: { listActivity: () => Promise<Activity[]>; undo: (id: string) => Promise<void>; busy: boolean; onBack: () => void; onClose: () => void }) {
+  const [entries, setEntries] = useState<Activity[] | null>(null);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [working, setWorking] = useState("");
+  useEffect(() => { listActivity().then(setEntries).catch(() => setError("AI activity couldn't be loaded.")); }, [listActivity]);
+  async function undoEntry(entry: Activity) {
+    setWorking(entry.id); setError(""); setStatus("");
+    try {
+      await undo(entry.id);
+      setEntries(list => (list ?? []).map(e => e.id === entry.id ? { ...e, undone: true } : e));
+      setStatus("Undone: " + entry.summary + ".");
+    } catch (err) { setError(err instanceof Error ? err.message : "Undo didn't finish. Please try again."); }
+    finally { setWorking(""); }
+  }
+  const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return <Modal title="AI activity" description="What connected AI apps changed in your vault in the last 30 days" onClose={() => { if (!working) onClose(); }}>
+    <div className="guide">
+      {status && <p className="import-result" role="status"><Check size={15}/>{status}</p>}
+      {error && <p className="delete-error" role="alert">{error}</p>}
+      <section className="connected-apps activity-list">
+        {entries === null ? !error && <p>Loading…</p> : !entries.length ? <p>No AI app has changed your vault in the last 30 days.</p>
+          : <ul>{entries.map(entry => <li key={entry.id} className={entry.undone ? "undone" : undefined}><div><strong>{entry.summary}</strong><small>{entry.clientName} · {when(entry.at)}</small></div>
+            {entry.undone ? <span className="activity-undone"><Check size={14}/>Undone</span>
+              : <button className="button ghost" disabled={busy || !!working} onClick={() => void undoEntry(entry)}>{working === entry.id ? "Undoing…" : "Undo"}</button>}</li>)}</ul>}
+      </section>
+      <p className="form-tip"><Info size={16}/>Undo puts things back as they were before that change. If a note was changed again afterwards, undo the newer change first, or edit it yourself.</p>
+    </div>
+    <div className="modal-foot"><button className="button ghost" disabled={!!working} onClick={onBack}>Back to account</button><button className="button primary" disabled={!!working} onClick={onClose}>Done</button></div>
+  </Modal>;
+}
+
+export function Account({ name, email, photo, ready, busy, onExport, onImport, listApps, disconnectApp, onActivity, onSignOut, onDelete, onClose }: { name: string; email?: string | null; photo?: string | null; ready: boolean; busy: boolean; onExport: () => void; onImport: (file: File) => Promise<string | null>; listApps: () => Promise<ConnectedApp[]>; disconnectApp: (clientId: string) => Promise<void>; onActivity: () => void; onSignOut: () => void; onDelete: () => Promise<void>; onClose: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState("");
   const [importError, setImportError] = useState("");
@@ -420,7 +454,8 @@ export function Account({ name, email, photo, ready, busy, onExport, onImport, l
       {imported && <p className="import-result" role="status"><Check size={15}/>{imported}</p>}
       {importError && <p className="delete-error" role="alert">{importError}</p>}
       <ConnectedApps listApps={listApps} disconnect={disconnectApp}/>
-      {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections and saved contexts, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
+      <section className="ai-activity-link"><h3>AI activity</h3><p>See what connected AI apps changed in your vault in the last 30 days, and undo a change.</p><button className="button secondary" disabled={!ready} onClick={onActivity}><History size={15}/>Open AI activity</button></section>
+      {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections, saved contexts and AI activity, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
       : <form className="delete-account confirming" onSubmit={e => { e.preventDefault(); void remove(); }}>
         <h3>Delete everything?</h3>
         <p>This permanently deletes all your notes, collections and saved contexts, and removes your Locked Notes sign-in. It can't be undone. Export your vault first if you want a copy.</p>

@@ -27,10 +27,13 @@ export type Vault = { notes: Note[]; collections: Collection[]; bundles?: Bundle
 const bundleFields = { name: z.string().trim().min(1).max(45), noteIds: z.array(z.string().min(1).max(70)).min(1).max(500), target: z.enum(targets).optional() };
 export const previewEditLimit = 20000;
 const previewEdit = z.object({ text: z.string().max(previewEditLimit), base: z.string().max(previewEditLimit), revealed: z.boolean().optional() });
+const collectionSchema = z.object({ id: z.string().min(1).max(70), name: z.string().trim().min(1).max(45), color: z.enum(colors) });
+const noteSchema = noteFields.extend({ id: z.string().min(1), starred: z.boolean(), updatedAt: z.number().finite() });
+const bundleSchema = z.object({ id: z.string().min(1).max(70), ...bundleFields, edit: previewEdit.optional() });
 export const vaultSchema = z.object({
-  collections: z.array(z.object({ id: z.string().min(1).max(70), name: z.string().trim().min(1).max(45), color: z.enum(colors) })).min(1).max(100),
-  notes: z.array(noteFields.extend({ id: z.string().min(1), starred: z.boolean(), updatedAt: z.number().finite() })).max(500),
-  bundles: z.array(z.object({ id: z.string().min(1).max(70), ...bundleFields, edit: previewEdit.optional() })).max(50).optional()
+  collections: z.array(collectionSchema).min(1).max(100),
+  notes: z.array(noteSchema).max(500),
+  bundles: z.array(bundleSchema).max(50).optional()
 }).refine(v => {
   const collections = new Set(v.collections.map(c => c.id));
   const bundles = v.bundles ?? [];
@@ -39,10 +42,19 @@ export const vaultSchema = z.object({
     && v.notes.every(n => collections.has(n.collectionId));
 }, { message: "Vault contains duplicate identifiers or missing collections." });
 
+/** What one change did to each item it touched (null: the item didn't exist), recorded so it can be undone. */
+const changed = <T extends z.ZodType>(item: T) => z.object({ id: z.string().min(1).max(70), before: item.nullable(), after: item.nullable() });
+export const changePlanSchema = z.object({
+  notes: z.array(changed(noteSchema)).max(520),
+  collections: z.array(changed(collectionSchema)).max(100),
+  bundles: z.array(changed(bundleSchema)).max(60)
+});
+export type ChangePlan = z.infer<typeof changePlanSchema>;
+
 export const actionSchema = z.discriminatedUnion("kind", [
   // merge: add everything new from another vault (a guest tab or an exported file); see mergeVault.
   z.object({ kind: z.literal("merge"), data: vaultSchema }),
-  z.object({ kind: z.literal("create"), fields: noteFields }),
+  z.object({ kind: z.literal("create"), fields: noteFields, starred: z.boolean().optional() }),
   z.object({ kind: z.literal("edit"), id: z.string(), fields: noteFields }),
   z.object({ kind: z.literal("remove"), id: z.string() }),
   z.object({ kind: z.literal("star"), id: z.string(), starred: z.boolean() }),
@@ -52,7 +64,9 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("remove-collection"), id: z.string(), moveTo: z.string().optional() }),
   // edit: an object saves preview edits, null removes them, leaving it out keeps what is stored.
   z.object({ kind: z.literal("bundle"), id: z.string().optional(), ...bundleFields, edit: previewEdit.nullable().optional() }),
-  z.object({ kind: z.literal("remove-bundle"), id: z.string() })
+  z.object({ kind: z.literal("remove-bundle"), id: z.string() }),
+  // undo: put back what an AI app changed (see undoChange).
+  z.object({ kind: z.literal("undo"), plan: changePlanSchema })
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export type Fields = z.infer<typeof noteFields>;
@@ -131,6 +145,7 @@ function trimHandoffs(state: Vault): Vault {
 
 export function applyAction(state: Vault, action: Action): Vault {
   if (action.kind === "merge") return mergeVault(state, action.data).vault;
+  if (action.kind === "undo") return undoChange(state, action.plan);
   if (action.kind === "collection") {
     if (state.collections.some(c => c.name.toLowerCase() === action.name.toLowerCase())) throw new Error("A collection with that name already exists.");
     if (state.collections.length >= 100) throw new Error("Your vault has reached its limit of 100 collections.");
@@ -183,7 +198,7 @@ export function applyAction(state: Vault, action: Action): Vault {
   }
   if (action.kind === "create") {
     if (state.notes.length >= 500) throw new Error("Your vault has reached its limit of 500 notes.");
-    const created = { ...state, notes: [{ ...action.fields, id: crypto.randomUUID(), starred: false, updatedAt: Date.now() }, ...state.notes] };
+    const created = { ...state, notes: [{ ...action.fields, id: crypto.randomUUID(), starred: action.starred ?? false, updatedAt: Date.now() }, ...state.notes] };
     return action.fields.type === "Session" ? trimHandoffs(created) : created;
   }
   if (!state.notes.some(n => n.id === action.id)) throw new Error("This note is no longer in your vault.");
@@ -521,4 +536,68 @@ export function privateSpanAt(text: string, start: number, end = start) {
     if (hit) return { start: from, end: to, value: m[2] };
   }
   return undefined;
+}
+
+/* AI activity. When an AI app changes the vault, the server records what each touched item looked like before and
+   after (diffVault). The person can undo it (undoChange) as long as those items haven't changed since. */
+
+/** Compares two values whatever the order of their keys (Firestore doesn't keep key order). */
+function same(a: unknown, b: unknown) {
+  const sorted = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0)) : value;
+  return JSON.stringify(a ?? null, sorted) === JSON.stringify(b ?? null, sorted);
+}
+
+/** Every item that differs between two versions of a vault, with both versions. */
+export function diffVault(before: Vault, after: Vault): ChangePlan {
+  const diff = <T extends { id: string }>(was: T[], now: T[]) => [...new Set([...was, ...now].map(item => item.id))].flatMap(id => {
+    const a = was.find(item => item.id === id) ?? null, b = now.find(item => item.id === id) ?? null;
+    return same(a, b) ? [] : [{ id, before: a, after: b }];
+  });
+  return { notes: diff(before.notes, after.notes), collections: diff(before.collections, after.collections), bundles: diff(before.bundles ?? [], after.bundles ?? []) };
+}
+
+export const isEmptyChange = (plan: ChangePlan) => !plan.notes.length && !plan.collections.length && !plan.bundles.length;
+
+/** One readable line about a change, with private details hidden, e.g. Edited note "About me" (text, starred). */
+export function describeChange(plan: ChangePlan): string {
+  const title = (n: Note) => "\"" + redactPrivate(n.title) + "\"";
+  const parts: string[] = [];
+  // Removals last: they follow from the rest (a new handoff pushing out the oldest).
+  for (const { before, after } of [...plan.notes].sort((x, y) => Number(!x.after) - Number(!y.after))) {
+    if (!before && after) parts.push((after.type === "Session" ? "Saved handoff " : "Created note ") + title(after));
+    else if (before && !after) parts.push((before.type === "Session" ? "Removed the oldest handoff " : "Removed note ") + title(before));
+    else if (before && after) {
+      const what = [before.text !== after.text && "text", before.title !== after.title && "renamed from " + title(before), before.type !== after.type && "type",
+        before.collectionId !== after.collectionId && "moved", before.starred !== after.starred && (after.starred ? "starred" : "unstarred")].filter(Boolean);
+      parts.push("Edited note " + title(after) + (what.length ? " (" + what.join(", ") + ")" : ""));
+    }
+  }
+  for (const { before, after } of plan.collections) parts.push((!before ? "Created" : !after ? "Removed" : "Edited") + " collection \"" + (after ?? before)!.name + "\"");
+  for (const { before, after } of plan.bundles) parts.push((!before ? "Created" : !after ? "Removed" : "Updated") + " saved context \"" + (after ?? before)!.name + "\"");
+  return parts.join("; ") || "No changes";
+}
+
+const changedSince = "Something this change touched was changed again afterwards, so it can't be undone. Edit it yourself instead.";
+/** Puts back what a change did. Refuses if any item it touched has changed since, so newer work is never overwritten. */
+export function undoChange(state: Vault, plan: ChangePlan): Vault {
+  function restore<T extends { id: string }>(list: T[], changes: Array<{ id: string; before: T | null; after: T | null }>) {
+    let next = [...list];
+    for (const { id, before, after } of changes) {
+      const current = next.find(item => item.id === id) ?? null;
+      if (!same(current, after)) throw new Error(changedSince);
+      next = !before ? next.filter(item => item.id !== id) : current ? next.map(item => item.id === id ? before : item) : [...next, before];
+    }
+    return next;
+  }
+  const collections = restore(state.collections, plan.collections);
+  const notes = restore(state.notes, plan.notes);
+  if (!collections.length) throw new Error("Your vault needs at least one collection.");
+  const collectionIds = new Set(collections.map(c => c.id));
+  if (notes.some(n => !collectionIds.has(n.collectionId))) throw new Error("Undoing this would leave notes without a collection. Move them to another collection first.");
+  if (notes.length > 500) throw new Error("Your vault has reached its limit of 500 notes.");
+  // As when deleting a note: saved contexts lose notes that are gone, and contexts left empty are removed.
+  const noteIds = new Set(notes.map(n => n.id));
+  const bundles = restore(state.bundles ?? [], plan.bundles).map(b => ({ ...b, noteIds: b.noteIds.filter(id => noteIds.has(id)) })).filter(b => b.noteIds.length);
+  return { ...state, collections, notes, ...(state.bundles || bundles.length ? { bundles } : {}) };
 }

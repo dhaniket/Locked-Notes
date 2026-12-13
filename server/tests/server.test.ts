@@ -483,3 +483,28 @@ test("a connection without Create and edit can't call write tools even by name",
   await client.close();
 });
 
+// Phase 7: AI activity.
+test("every change by an AI app is recorded in the person's activity, and can be undone from it", async () => {
+  const { Timestamp } = await import("firebase-admin/firestore");
+  const w = await writer();
+  await w.call("remember", { title: "Prefers dark mode", text: "Dark mode everywhere." });
+  const id = (await w.stored()).notes[0].id;
+  await w.call("edit_note", { id, append: "[[Even at work]]", starred: true });
+  await w.call("edit_note", { id, find: "Not there", replace_with: "x" }); // refused: nothing recorded
+  await w.call("get_note", { id }); // reading is never recorded
+  const entries = (await firestore().collection("users/" + w.uid + "/activity").orderBy("at").get()).docs.map(d => d.data());
+  assert.deepEqual(entries.map(e => [e.tool, e.clientName, e.summary]), [
+    ["remember", "Test AI", 'Created note "Prefers dark mode"'],
+    ["edit_note", "Test AI", 'Edited note "Prefers dark mode" (text, starred)']
+  ]);
+  assert.ok(entries.every(e => e.clientId === w.clientId && e.deleteAt instanceof Timestamp && e.deleteAt.toMillis() > Date.now() + 29 * 86_400_000));
+  // The website undoes the newest entry first, then the older one: the vault is back to empty.
+  await changeVault(w.uid, { kind: "undo", plan: entries[1].plan });
+  assert.equal((await w.stored()).notes[0].text, "Dark mode everywhere.");
+  assert.equal((await w.stored()).notes[0].starred, false);
+  await changeVault(w.uid, { kind: "undo", plan: entries[0].plan });
+  assert.equal((await w.stored()).notes.length, 0);
+  // Undoing again is refused: the note is gone, so the change no longer matches.
+  await assert.rejects(changeVault(w.uid, { kind: "undo", plan: entries[1].plan }), /changed again afterwards/);
+  await w.client.close();
+});

@@ -166,7 +166,7 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
     if (!claims) throw new InvalidTokenError("Invalid or expired access token.");
     const connection = (await connectionRef(claims.sub, claims.client_id).get()).data() as Connection | undefined;
     if (!connection || connection.version !== claims.ver) throw new InvalidTokenError("This app was disconnected. Connect it again.");
-    return { token, clientId: claims.client_id, scopes: claims.scope.split(" ").filter(Boolean), expiresAt: claims.exp, resource: new URL(claims.aud), extra: { uid: claims.sub } };
+    return { token, clientId: claims.client_id, scopes: claims.scope.split(" ").filter(Boolean), expiresAt: claims.exp, resource: new URL(claims.aud), extra: { uid: claims.sub, clientName: connection.clientName } };
   }
 
   /** Revoking either token disconnects the app. Unknown tokens are ignored, as the standard asks. */

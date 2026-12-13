@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, handoffLimit, handoffTitle, savedContextText, templates, templatesFor, noteFields } from "../src/lib/vault.ts";
+import { starterVault, applyAction, actionSchema, mergeVault, parseExport, describeAdded, contextText, vaultSchema, exportVault, mergeSelection, handoffPrompt, formatContext, redactPrivate, revealPrivate, countPrivate, privateSpanAt, privateValues, hideValues, formatMarked, unmark, hideRevealedEdit, rebaseEdit, emptyVault, handoffLimit, handoffTitle, savedContextText, templates, templatesFor, noteFields, diffVault, describeChange, undoChange, changePlanSchema, isEmptyChange } from "../src/lib/vault.ts";
 
 test("note edits, stars and deletes affect only the chosen note", () => {
   const start = starterVault();
@@ -428,4 +428,67 @@ test("copied context leaves out note types and collections", () => {
   const base = starterVault();
   const note = base.notes.find(n => n.type === "Context");
   assert.doesNotMatch(contextText([note]), /Background|Personal/);
+});
+
+// AI activity: diffVault records what a change did; undoChange puts it back unless something changed since.
+const aiNote = (title, text, extra = {}) => ({ title, text, type: "Context", collectionId: "general", icon: "layers", color: "mint", ...extra });
+const change = (vault, ...actions) => actions.reduce((v, a) => applyAction(v, actionSchema.parse(a)), vault);
+
+test("a recorded change describes itself and can be undone: created, edited and starred notes", () => {
+  const start = change(emptyVault(), { kind: "create", fields: aiNote("About me", "City: Pune\nProjects: [[secret app]]") });
+  const id = start.notes[0].id;
+  const after = change(start, { kind: "edit", id, fields: aiNote("About me", "City: Pune\nProjects: [[secret app]]\n[[male]]") }, { kind: "star", id, starred: true },
+    { kind: "create", fields: aiNote("Prefers dark mode", "Dark mode everywhere.") });
+  const plan = changePlanSchema.parse(JSON.parse(JSON.stringify(diffVault(start, after))));
+  assert.equal(plan.notes.length, 2);
+  assert.equal(describeChange(plan), 'Edited note "About me" (text, starred); Created note "Prefers dark mode"');
+  const undone = undoChange(after, plan);
+  assert.deepEqual(undone, start);
+  assert.ok(isEmptyChange(diffVault(start, undone)));
+  // Through applyAction, as the website and server do.
+  assert.deepEqual(change(after, { kind: "undo", plan }), start);
+});
+
+test("undo refuses when something the change touched was changed again afterwards", () => {
+  const start = change(emptyVault(), { kind: "create", fields: aiNote("A", "one") });
+  const id = start.notes[0].id;
+  const after = change(start, { kind: "edit", id, fields: aiNote("A", "two") });
+  const plan = diffVault(start, after);
+  const later = change(after, { kind: "edit", id, fields: aiNote("A", "three") });
+  assert.throws(() => undoChange(later, plan), /changed again afterwards/);
+  // Unrelated changes don't block it, and key order (as Firestore returns maps) doesn't matter.
+  const other = change(after, { kind: "create", fields: aiNote("B", "unrelated") });
+  const reordered = { ...other, notes: other.notes.map(n => Object.fromEntries(Object.entries(n).reverse())) };
+  assert.equal(undoChange(reordered, plan).notes.find(n => n.id === id).text, "one");
+});
+
+test("undoing a handoff save brings back the handoff it pushed out", () => {
+  let vault = emptyVault();
+  for (let i = 1; i <= handoffLimit; i++) vault = change(vault, { kind: "create", fields: aiNote("Handoff " + i, "Goal: " + i, { type: "Session", icon: "history", color: "blue" }) });
+  vault = { ...vault, notes: vault.notes.map((n, i) => ({ ...n, updatedAt: 1000 - i })) };
+  const after = change(vault, { kind: "create", fields: aiNote("Newest", "Goal: new", { type: "Session", icon: "history", color: "blue" }) });
+  const plan = diffVault(vault, after);
+  assert.equal(describeChange(plan), 'Saved handoff "Newest"; Removed the oldest handoff "Handoff 1"');
+  const undone = undoChange(after, plan);
+  assert.deepEqual(undone.notes.map(n => n.title).sort(), vault.notes.map(n => n.title).sort());
+});
+
+test("undo removes created collections and contexts, restores updated contexts, and keeps contexts consistent", () => {
+  const start = change(emptyVault(), { kind: "create", fields: aiNote("A", "a") }, { kind: "create", fields: aiNote("B", "b") });
+  const [b, a] = start.notes.map(n => n.id);
+  const withContext = change(start, { kind: "bundle", name: "Me", noteIds: [a] });
+  const after = change(withContext, { kind: "collection", name: "Work", color: "blue" }, { kind: "bundle", id: withContext.bundles[0].id, name: "Me", noteIds: [a, b], target: "project" });
+  const plan = diffVault(withContext, after);
+  assert.equal(describeChange(plan), 'Created collection "Work"; Updated saved context "Me"');
+  assert.deepEqual(undoChange(after, plan), withContext);
+  // A created collection that has notes now can't be removed by undo.
+  const work = after.collections.find(c => c.name === "Work").id;
+  const used = change(after, { kind: "create", fields: aiNote("C", "c", { collectionId: work }) });
+  assert.throws(() => undoChange(used, diffVault(withContext, after)), /without a collection/);
+  // Undoing a created note that the user then put in a context drops it from that context.
+  const created = change(start, { kind: "create", fields: aiNote("New", "n") });
+  const newId = created.notes[0].id;
+  const inContext = change(created, { kind: "bundle", name: "Only new", noteIds: [newId] }, { kind: "bundle", name: "Mixed", noteIds: [a, newId] });
+  const back = undoChange(inContext, diffVault(start, created));
+  assert.deepEqual(back.bundles.map(x => [x.name, x.noteIds]), [["Mixed", [a]]]);
 });

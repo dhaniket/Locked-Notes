@@ -25,5 +25,13 @@ service cloud.firestore {
     match /users/{uid}/connections/{clientId} {
       allow read, delete: if request.auth != null && request.auth.uid == uid;
     }
+    // AI activity: changes AI apps made (written only by the server). The owner can read it, delete it (Delete my data)
+    // and mark an entry undone (Account > AI activity > Undo); nothing else about an entry can be changed.
+    match /users/{uid}/activity/{entryId} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['undone', 'undoneAt'])
+        && request.resource.data.undone == true && request.resource.data.undoneAt is int;
+    }
   }
 }

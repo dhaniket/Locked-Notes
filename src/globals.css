@@ -190,4 +190,8 @@ button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:
 .connected-apps li strong{display:block;font-size:14px;overflow-wrap:anywhere}
 .connected-apps li small{display:block;font-size:12px;color:#796f86;line-height:1.5;overflow-wrap:anywhere}
 .connected-apps li .button{flex:none}
+.ai-activity-link{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:8px;justify-items:start}
+.activity-list{margin-top:0;padding-top:0;border-top:0}
+.activity-list li.undone strong{color:#796f86;text-decoration:line-through}
+.activity-undone{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:13px;font-weight:600;color:#2f6b4f}
 @media(max-width:560px){.connect-card{padding:22px 18px 18px}.connected-apps li{flex-direction:column;align-items:stretch}}

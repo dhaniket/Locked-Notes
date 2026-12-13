@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
 import { createUserWithEmailAndPassword, signOut } from "firebase/auth";
-import { doc, getDoc, getFirestore, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore/lite";
+import { doc, getDoc, getFirestore, setDoc, deleteDoc, collection, getDocs, updateDoc } from "firebase/firestore/lite";
 
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8080");
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
@@ -10,7 +10,8 @@ process.env.VITE_USE_FIREBASE_EMULATORS = "true";
 const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
 try {
   const { auth, app } = await vite.ssrLoadModule("/src/lib/firebase.ts");
-  const { accessVault, deleteVault, listConnections, disconnectApp } = await vite.ssrLoadModule("/src/lib/storage.ts");
+  const { accessVault, deleteVault, listConnections, disconnectApp, listActivity, undoActivity } = await vite.ssrLoadModule("/src/lib/storage.ts");
+  const { diffVault, describeChange } = await vite.ssrLoadModule("/src/lib/vault.ts");
   const { removeAccount } = await vite.ssrLoadModule("/src/lib/firebase.ts");
   assert.equal(app.options.projectId, "demo-locked-notes");
   const db = getFirestore(app);
@@ -57,14 +58,39 @@ try {
   await disconnectApp(bob.uid, "app-1");
   assert.equal((await listConnections(bob.uid)).length, 0);
   await asServer(bob.uid, "app-3");
+  // AI activity: only the MCP server writes entries; the owner may read them, undo one (mark it undone) and delete them.
+  const value = v => v === null ? { nullValue: null } : typeof v === "boolean" ? { booleanValue: v } : typeof v === "number" ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v })
+    : typeof v === "string" ? { stringValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(value) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, value(x)])) } };
+  const asServerActivity = (uid, id, entry) => fetch("http://" + process.env.FIRESTORE_EMULATOR_HOST + "/v1/projects/demo-locked-notes/databases/(default)/documents/users/" + uid + "/activity?documentId=" + id, {
+    method: "POST", headers: { authorization: "Bearer owner", "content-type": "application/json" }, body: JSON.stringify({ fields: value(entry).mapValue.fields })
+  }).then(res => assert.equal(res.status, 200));
+  const beforeAi = await accessVault(bob.uid);
+  const afterAi = await accessVault(bob.uid, { version: beforeAi.version, action: { kind: "create", fields: { title: "Prefers dark mode", text: "Dark mode [[at work]].", type: "Context", collectionId: beforeAi.data.collections[0].id, icon: "layers", color: "mint" } } });
+  const plan = diffVault(beforeAi.data, afterAi.data);
+  const entry = { at: Date.now(), clientId: "app-3", clientName: "Claude", tool: "remember", summary: describeChange(plan), plan };
+  await asServerActivity(bob.uid, "act-1", entry);
+  await asServerActivity(alice.uid, "act-2", entry);
+  assert.deepEqual((await listActivity(bob.uid)).map(a => [a.clientName, a.summary]), [["Claude", 'Created note "Prefers dark mode"']]);
+  await assert.rejects(getDocs(collection(db, "users", alice.uid, "activity")), denied);
+  await assert.rejects(updateDoc(doc(db, "users", alice.uid, "activity", "act-2"), { undone: true, undoneAt: 1 }), denied);
+  const bobEntry = doc(db, "users", bob.uid, "activity", "act-1");
+  await assert.rejects(updateDoc(bobEntry, { summary: "Nothing happened" }), denied);
+  await assert.rejects(updateDoc(bobEntry, { undone: true, undoneAt: 1, summary: "x" }), denied);
+  await assert.rejects(setDoc(doc(db, "users", bob.uid, "activity", "fake"), entry), denied);
+  const undone = await undoActivity(bob.uid, "act-1");
+  assert.equal(undone.version, afterAi.version + 1);
+  assert.equal(undone.data.notes.length, 0);
+  assert.equal((await getDoc(bobEntry)).data().undone, true);
+  await assert.rejects(undoActivity(bob.uid, "act-1"), /already undone/);
   // Delete my data: Bob deletes his own vault (disconnecting his apps), then his sign-in.
   const bobRef = doc(db, "vaults", bob.uid);
   await deleteVault(bob.uid);
   assert.equal((await getDoc(bobRef)).exists(), false);
   assert.equal((await listConnections(bob.uid)).length, 0);
+  assert.equal((await listActivity(bob.uid)).length, 0);
   await deleteVault(bob.uid);
   await removeAccount();
   assert.equal(auth.currentUser, null);
   await assert.rejects(getDoc(bobRef), denied);
-  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, guest/cross-account access rules, connected apps, and Delete my data.");
+  console.log("Passed: first sign-in (empty vault), saved edits, bundles, stale changes, guest/cross-account access rules, connected apps, AI activity and undo, and Delete my data.");
 } finally { await vite.close(); }
