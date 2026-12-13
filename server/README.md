@@ -58,7 +58,7 @@ Each person–app pair is one **connection** at `users/{uid}/connections/{client
 | --- | --- | --- |
 | `notes:read` | always | the read tools |
 | `notes:write` | ticked (default on) | the write tools and the `handoff` prompt |
-| `private:read` | ticked (default off) | real private values, only when a tool asks (later) |
+| `private:read` | not offered on `/connect` (reserved) | nothing yet: no tool reveals private values |
 
 ## Run it locally
 

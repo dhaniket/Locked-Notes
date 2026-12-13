@@ -176,8 +176,6 @@ button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:
 .perm strong{display:block;font-size:14px;font-weight:620}
 .perm small{display:block;font-size:12px;color:#796f86;line-height:1.5;margin-top:2px}
 .perm.locked{cursor:default;background:#faf8fd}
-.perm.warn{border-color:#e8c9cf;background:#fdf6f7}
-.perm.warn>span>svg{color:#a3404f}
 .connect-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}
 .connect-error{color:#a3404f!important;font-weight:600}
 .connect-done{display:flex;align-items:center;gap:8px;color:#2f6b4f!important;font-weight:600}

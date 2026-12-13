@@ -189,7 +189,7 @@ One-time CI setup, in the GitHub repository under **Settings â†’ Environments â†
 - A vault is a single Firestore document, which keeps saving simple and atomic but caps its size. A larger or collaborative product would store notes as separate documents.
 - Security rules check ownership, versions and the vault's overall shape, not every field of every note. Zod validation in the shared core covers that for the website and the server, but it isn't a security boundary.
 - Notes are access-controlled and encrypted at rest by Google, not end-to-end encrypted.
-- The **See private details** permission on `/connect` is reserved: no tool reveals private values yet.
+- AI apps never see the real values of private details; they only see placeholders. The server reserves a `private:read` scope for this, but the website doesn't offer it.
 - The website doesn't refresh by itself after an AI app changes the vault. Reload to see the change.
 - AI apps without MCP prompt support (including the Claude app tested in December 2026) don't show the `handoff` and `continue` prompts. Asking in plain words works the same.
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
-import { Check, EyeOff, LockKeyhole, LogIn, PenLine, ShieldCheck } from "lucide-react";
+import { Check, LockKeyhole, LogIn, PenLine, ShieldCheck } from "lucide-react";
 import { auth, googleSignIn, logOut, mcpServerUrl } from "./lib/firebase";
 
 /** Asked by the MCP server: which AI app wants to connect, and the permissions it requested. */
@@ -15,7 +15,6 @@ export default function Connect({ account }: { account: User | null }) {
   const [request, setRequest] = useState<Request | null>(null);
   const [error, setError] = useState("");
   const [write, setWrite] = useState(true);
-  const [reveal, setReveal] = useState(false);
   const [working, setWorking] = useState(false);
   const [done, setDone] = useState("");
 
@@ -32,7 +31,7 @@ export default function Connect({ account }: { account: User | null }) {
     setWorking(true); setError("");
     try {
       const idToken = await auth.currentUser.getIdToken();
-      const scopes = [...(write ? ["notes:write"] : []), ...(reveal ? ["private:read"] : [])];
+      const scopes = write ? ["notes:write"] : [];
       const res = await fetch(mcpServerUrl + "/oauth/approve", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + idToken }, body: JSON.stringify({ request: requestId, approve, scopes }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || failed);
@@ -64,7 +63,6 @@ export default function Connect({ account }: { account: User | null }) {
             <legend>{name} will be able to:</legend>
             <label className="perm locked"><input type="checkbox" checked disabled/><span><ShieldCheck size={16}/><span><strong>Read your notes, saved contexts and handoffs</strong><small>Private details stay hidden as placeholders such as [PRIVATE].</small></span></span></label>
             <label className="perm"><input type="checkbox" checked={write} onChange={e => setWrite(e.target.checked)}/><span><PenLine size={16}/><span><strong>Create and edit notes</strong><small>For example, save a chat handoff or a new preference. It can't delete anything.</small></span></span></label>
-            <label className={"perm" + (reveal ? " warn" : "")}><input type="checkbox" checked={reveal} onChange={e => setReveal(e.target.checked)}/><span><EyeOff size={16}/><span><strong>See private details</strong><small>Off unless you need it: lets the app see the real values you marked private, only when it asks for them.</small></span></span></label>
           </fieldset>
           {error && <p className="connect-error" role="alert">{error}</p>}
           <div className="connect-actions"><button className="button ghost" disabled={working} onClick={() => void answer(false)}>Cancel</button><button className="button primary" disabled={working} onClick={() => void answer(true)}>{working ? "Connecting…" : "Allow access"}</button></div>
