@@ -15,7 +15,9 @@ assert.ok(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULA
 const listener = createHttpServer();
 await new Promise<void>(resolve => listener.listen(0, "127.0.0.1", resolve));
 const url = "http://127.0.0.1:" + (listener.address() as AddressInfo).port;
-const config: Config = { publicUrl: new URL(url), webOrigin: "http://localhost:5173", tokenSecret: "test-only-secret-that-is-long-enough-123" };
+// Many sign-ins come from this one test address, so the per-IP limit for the /connect page is raised here;
+// its own test uses a separate app with a small limit.
+const config: Config = { publicUrl: new URL(url), webOrigin: "http://localhost:5173", tokenSecret: "test-only-secret-that-is-long-enough-123", limits: { approvalsPerMinute: 1000 } };
 listener.on("request", createApp(config));
 after(() => listener.close());
 
@@ -507,4 +509,24 @@ test("every change by an AI app is recorded in the person's activity, and can be
   // Undoing again is refused: the note is gone, so the change no longer matches.
   await assert.rejects(changeVault(w.uid, { kind: "undo", plan: entries[1].plan }), /changed again afterwards/);
   await w.client.close();
+});
+
+test("connecting the same app again replaces the older connection; other apps stay", async () => {
+  const who = await person();
+  const first = await connectApp({ who, newApp: true });
+  const other = await (async () => {
+    const res = await fetch(url + "/register", json("POST", { client_name: "ChatGPT", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }));
+    const clientId = (await res.json() as { client_id: string }).client_id;
+    const { requestId, verifier } = await startSignIn(clientId);
+    const code = new URL((await (await approve(requestId, who.idToken)).json() as { redirect: string }).redirect).searchParams.get("code")!;
+    return { clientId, tokens: await (await exchange(clientId, code, verifier)).json() as Tokens };
+  })();
+  // Claude after Disconnect and Connect: a new registration with the same name and redirect address.
+  const second = await connectApp({ who, newApp: true });
+  assert.notEqual(second.clientId, first.clientId);
+  const connections = (await firestore().collection("users/" + who.uid + "/connections").get()).docs.map(d => d.get("clientName")).sort();
+  assert.deepEqual(connections, ["ChatGPT", "Test AI"]);
+  assert.equal((await callMcp(first.tokens.access_token)).status, 401, "the replaced connection's token stops working");
+  assert.equal((await callMcp(second.tokens.access_token)).status, 200);
+  assert.equal((await callMcp(other.tokens.access_token)).status, 200);
 });

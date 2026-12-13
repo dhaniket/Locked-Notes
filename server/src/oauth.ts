@@ -16,7 +16,9 @@
 // (within a day or so); expiry is still checked here, so a record waiting for deletion is never accepted.
 // Visible to the person on the website (Account > Connected apps), which may delete it to disconnect:
 //   users/{uid}/connections/{clientId} one per app; every token carries its version, so disconnecting or reconnecting
-//                                      invalidates older tokens at once.
+//                                      invalidates older tokens at once. Apps such as Claude register anew when
+//                                      reconnected, so connecting replaces the person's older connections with the
+//                                      same app name and redirect address.
 import { Router, type Response } from "express";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
@@ -120,12 +122,18 @@ export class FirestoreOAuthProvider implements OAuthServerProvider {
       if (resource && !sameUrl(resource.href, data.resource)) throw new InvalidTargetError("Unknown resource.");
       const ref = connectionRef(data.uid, client.client_id);
       const existing = (await tx.get(ref)).data() as Connection | undefined;
+      const redirectHost = new URL(data.redirectUri).host;
+      // The same app connected again under a new registration (e.g. Claude after Disconnect and Connect): its older
+      // connections are replaced, so their tokens stop working and Connected apps lists it once.
+      const replaced = (await tx.get(ref.parent)).docs.filter(d => d.id !== client.client_id
+        && d.get("clientName") === data.clientName && d.get("redirectHost") === redirectHost);
       const now = Date.now();
       const connection: Connection = {
-        clientId: client.client_id, clientName: data.clientName, redirectHost: new URL(data.redirectUri).host, scopes: data.scopes,
+        clientId: client.client_id, clientName: data.clientName, redirectHost, scopes: data.scopes,
         createdAt: existing?.createdAt ?? now, lastUsedAt: now, version: (existing?.version ?? 0) + 1
       };
       tx.delete(codeRef);
+      for (const old of replaced) tx.delete(old.ref);
       tx.set(ref, connection);
       // Someone connected with this app, so keep its registration.
       tx.update(db().collection("oauthClients").doc(client.client_id), { deleteAt: FieldValue.delete() });

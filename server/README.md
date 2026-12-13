@@ -34,6 +34,8 @@ Private details (`[[value]]` in notes) are always returned as placeholders such 
 
 Every change goes through the website's own `applyAction` in a version + 1 transaction (`changeVault` in `src/store.ts`), with the same limits (500 notes, 100 collections, 50 contexts, 768 KiB). The same transaction records it in the person's **AI activity** (`users/{uid}/activity/{id}`: app, tool, summary and a before/after plan, deleted after 30 days), where the website offers **Undo**.
 
+**Name Locked Notes in requests.** AI apps with their own memory (Claude, ChatGPT) usually answer a plain "remember that…" with that memory instead of the `remember` tool. Saying "remember in Locked Notes…" or "save to my Locked Notes vault…" makes them use the tools.
+
 **Prompts**, for apps that show MCP prompts (the Claude app tested in December 2026 didn't, in its + menu or slash commands). Asking in plain words does the same, because the tools carry the same instructions: "Save a handoff of this chat to Locked Notes", "Continue from my latest Locked Notes handoff".
 
 | Prompt | What it does |
@@ -50,7 +52,7 @@ AI apps connect the way the MCP authorization spec describes, so Claude, ChatGPT
 3. The page posts the person's Firebase ID token to `/oauth/approve`; the server answers with the app's redirect and a one-time code (5 minutes).
 4. The app exchanges the code at `/token` for a 1-hour access token (HS256 JWT signed with `TOKEN_SECRET`) and a refresh token (90 days, replaced on every use, stored only as a hash).
 
-Each person–app pair is one **connection** at `users/{uid}/connections/{clientId}`, listed on the website under Account → Connected apps. Every token carries the connection's version, so **Disconnect** (deleting it), reconnecting or `/revoke` stops older tokens at once. Other server data (`oauthClients`, `oauthRequests`, `oauthCodes`, `oauthSecrets`, `oauthStats`) has no security rule, so browsers can't reach it. Registration accepts only https redirects, or http on localhost.
+Each person–app pair is one **connection** at `users/{uid}/connections/{clientId}`, listed on the website under Account → Connected apps. Every token carries the connection's version, so **Disconnect** (deleting it), reconnecting or `/revoke` stops older tokens at once. Apps such as Claude register anew when reconnected, so approving a connection also removes the person's older connections with the same app name and redirect address. Other server data (`oauthClients`, `oauthRequests`, `oauthCodes`, `oauthSecrets`, `oauthStats`) has no security rule, so browsers can't reach it. Registration accepts only https redirects, or http on localhost.
 
 | Scope | Granted when | Allows |
 | --- | --- | --- |

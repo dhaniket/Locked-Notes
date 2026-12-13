@@ -367,7 +367,8 @@ export function Handoff({ vault, mutate, onClose, onSaved, busy, guest, notify }
   </Modal>;
 }
 type ConnectedApp = { clientId: string; clientName: string; redirectHost: string; scopes: string[]; createdAt: number; lastUsedAt: number };
-const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+/** Date and time, e.g. "13 Dec 2026, 19:28", so connections made on the same day can be told apart. */
+const shortDate = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Account > Connected apps: AI apps connected through the MCP server, each with Disconnect. */
 function ConnectedApps({ listApps, disconnect }: { listApps: () => Promise<ConnectedApp[]>; disconnect: (clientId: string) => Promise<void> }) {
