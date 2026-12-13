@@ -54,10 +54,13 @@ const exchange = (clientId: string, code: string, verifier: string) =>
   fetch(url + "/token", form({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: clientId, redirect_uri: redirectUri, resource: url + "/mcp" }));
 
 type Tokens = { access_token: string; refresh_token: string; scope: string; expires_in: number };
-/** The whole flow: register, authorize, approve on the website, exchange the code. */
-async function connectApp(options: { scopes?: string[]; who?: Awaited<ReturnType<typeof person>> } = {}) {
+// One registered app shared by the tests' connections, as one Claude install is shared by its sign-ins. Registering
+// a new app for every connection would hit the server's own limit of 20 registrations an hour per IP.
+let sharedApp: Promise<string> | undefined;
+/** The whole flow: (register,) authorize, approve on the website, exchange the code. */
+async function connectApp(options: { scopes?: string[]; who?: Awaited<ReturnType<typeof person>>; newApp?: boolean } = {}) {
   const who = options.who ?? await person();
-  const clientId = await registerApp();
+  const clientId = options.newApp ? await registerApp() : await (sharedApp ??= registerApp());
   const { requestId, verifier } = await startSignIn(clientId);
   const approved = await approve(requestId, who.idToken, true, options.scopes);
   assert.equal(approved.status, 200);
@@ -238,7 +241,7 @@ test("search_notes finds notes by words, collection, type and star, never by pri
 test("get_note returns one note in full with private details hidden", async () => {
   const { client, id } = await seeded();
   const note = body(await client.callTool({ name: "get_note", arguments: { id: id("Client project") } }));
-  assert.match(note, /^# Client project\nType: background, in Work · saved .* UTC\n\nWe build the portal for \[CLIENT\] in TypeScript\.$/);
+  assert.match(note, /^# Client project\nType: background, in Work · saved .* UTC · id \S+\n\nWe build the portal for \[CLIENT\] in TypeScript\.$/);
   const missing = await client.callTool({ name: "get_note", arguments: { id: "nope" } });
   assert.equal(missing.isError, true);
   await client.close();
@@ -338,3 +341,143 @@ test("online, only PUBLIC_URL's host is accepted", async () => {
   assert.equal(await statusFor("evil.example"), 403);
   assert.equal(await statusFor("127.0.0.1:" + port), 403);
 });
+
+// Phase 6: write tools and prompts.
+const readTools = ["vault_overview", "search_notes", "get_note", "list_contexts", "get_context", "get_latest_handoff"];
+const writeTools = ["create_note", "remember", "edit_note", "save_handoff", "create_collection", "save_context"];
+/** A connected app allowed to create and edit, its MCP client, and helpers to call tools and read the stored vault. */
+async function writer() {
+  const app = await connectApp({ scopes: ["notes:write"] });
+  const client = await mcpClient(app.tokens.access_token);
+  const call = async (name: string, args: Record<string, unknown> = {}) => { const r = await client.callTool({ name, arguments: args }); return { text: body(r), error: r.isError === true }; };
+  const stored = async () => (await readVault(app.uid)).data;
+  return { ...app, client, call, stored };
+}
+
+test("without Create and edit only the read tools and the continue prompt are offered", async () => {
+  const app = await connectApp();
+  const client = await mcpClient(app.tokens.access_token);
+  assert.deepEqual((await client.listTools()).tools.map(t => t.name), readTools);
+  assert.deepEqual((await client.listPrompts()).prompts.map(p => p.name), ["continue"]);
+  await client.close();
+});
+
+test("with Create and edit the write tools and the handoff prompt are offered", async () => {
+  const { client } = await writer();
+  const tools = (await client.listTools()).tools;
+  assert.deepEqual(tools.map(t => t.name), [...readTools, ...writeTools]);
+  assert.ok(tools.filter(t => writeTools.includes(t.name)).every(t => t.annotations?.readOnlyHint === false));
+  assert.equal(tools.find(t => t.name === "edit_note")!.annotations?.destructiveHint, true);
+  assert.deepEqual((await client.listPrompts()).prompts.map(p => p.name), ["continue", "handoff"]);
+  const { handoffPrompt } = await import("../../src/lib/vault.ts");
+  const prompt = await client.getPrompt({ name: "handoff" });
+  const promptText = (prompt.messages[0].content as { text: string }).text;
+  assert.ok(promptText.startsWith(handoffPrompt) && promptText.includes("save_handoff"));
+  await client.close();
+});
+
+test("create_note and remember save new notes, keeping private details hidden from the AI", async () => {
+  const w = await writer();
+  const made = await w.call("create_note", { title: "Writing style", text: "Short answers for [[CLIENT: Acme]].", type: "preference", starred: true });
+  assert.equal(made.error, false);
+  assert.match(made.text, /^Saved a new note:\n\n# Writing style\nType: preference, in General · starred/);
+  assert.match(made.text, /Short answers for \[CLIENT\]\.$/);
+  const first = await w.call("remember", { title: "Prefers metric units", text: "Use kilometres and kilograms." });
+  const second = await w.call("remember", { title: "Lives in Pune", text: "Based in [[Pune]]." });
+  assert.equal(first.error || second.error, false);
+  const vault = await w.stored();
+  assert.equal(vault.notes.length, 3, "each remember is its own note");
+  assert.ok(vault.notes.every(n => n.collectionId === "general"));
+  assert.equal(vault.notes.find(n => n.title === "Lives in Pune")!.text, "Based in [[Pune]].", "the real value is stored for the user");
+  assert.equal(vault.notes.find(n => n.title === "Writing style")!.starred, true);
+  const unknown = await w.call("create_note", { title: "X", text: "Y", collection: "Holidays" });
+  assert.equal(unknown.error, true);
+  assert.match(unknown.text, /Collections: General\. Use create_collection/);
+  assert.equal((await w.call("create_note", { title: "X", text: "Copy of [PRIVATE]" })).error, true, "placeholders are never saved");
+  assert.equal((await w.call("create_note", { title: "", text: "Y" })).error, true);
+  assert.equal((await w.stored()).notes.length, 3);
+  await w.client.close();
+});
+
+test("edit_note changes text without ever touching private details", async () => {
+  const w = await writer();
+  await w.call("create_note", { title: "About me", text: "Name: Dev\nProjects: [[secret app]]\nCity: Pune\nTools and languages I use: C++." });
+  const id = (await w.stored()).notes[0].id;
+  const edit = (args: Record<string, unknown>) => w.call("edit_note", { id, ...args });
+  // Insert after a line: find the line, replace it with the line plus the new one (a new private detail).
+  const inserted = await edit({ find: "Tools and languages I use: C++.", replace_with: "Tools and languages I use: C++.\n[[male]]" });
+  assert.equal(inserted.error, false);
+  assert.match(inserted.text, /C\+\+\.\n\[PRIVATE\]$/);
+  assert.equal((await edit({ append: "Likes tea." })).error, false);
+  assert.equal((await edit({ find: "City: Pune", replace_with: "City: Mumbai" })).error, false);
+  const refusals = {
+    touchesPrivate: await edit({ find: "Projects: [[secret", replace_with: "Projects: x" }),
+    placeholderText: await edit({ find: "Projects: [PRIVATE]", replace_with: "Projects: none" }),
+    writesPlaceholder: await edit({ append: "Also [PRIVATE]" }),
+    rewriteWithPrivate: await edit({ text: "All new text." }),
+    twoModes: await edit({ append: "a", text: "b" }),
+    missing: await edit({ find: "Not in the note", replace_with: "x" }),
+    nothing: await edit({})
+  };
+  assert.match(refusals.touchesPrivate.text, /touches a private detail/);
+  assert.match(refusals.placeholderText.text, /includes a private detail/);
+  assert.match(refusals.writesPlaceholder.text, /Don't write placeholders/);
+  assert.match(refusals.rewriteWithPrivate.text, /can't be rewritten as a whole/);
+  assert.match(refusals.twoModes.text, /only one of/);
+  assert.match(refusals.missing.text, /isn't in the note/);
+  assert.match(refusals.nothing.text, /Nothing would change/);
+  assert.ok(Object.values(refusals).every(r => r.error));
+  assert.equal((await w.stored()).notes[0].text, "Name: Dev\nProjects: [[secret app]]\nCity: Mumbai\nTools and languages I use: C++.\n[[male]]\nLikes tea.");
+  // Title, type, collection and star; a whole rewrite works for a note without private details.
+  await w.call("create_collection", { name: "Work" });
+  const moved = await edit({ title: "About Dev", type: "preference", collection: "work", starred: true });
+  assert.match(moved.text, /^Saved:\n\n# About Dev\nType: preference, in Work · starred/);
+  await w.call("create_note", { title: "Plain", text: "Old text." });
+  const plain = (await w.stored()).notes.find(n => n.title === "Plain")!;
+  assert.match((await w.call("edit_note", { id: plain.id, text: "New text." })).text, /New text\.$/);
+  assert.equal((await w.call("edit_note", { id: "nope", append: "x" })).error, true);
+  await w.client.close();
+});
+
+test("save_handoff titles from the Goal line, keeps the latest 10 and says which one it removed", async () => {
+  const w = await writer();
+  const saved = await w.call("save_handoff", { summary: "## Goal\nShip Phase 6\n## Next steps\nWrite tests" });
+  assert.match(saved.text, /^Saved the handoff "Ship Phase 6"/);
+  for (let i = 1; i <= 10; i++) { await new Promise(r => setTimeout(r, 3)); await w.call("save_handoff", { summary: "Goal: step " + i }); }
+  const handoffs = (await w.stored()).notes.filter(n => n.type === "Session");
+  assert.equal(handoffs.length, 10);
+  assert.ok(!handoffs.some(h => h.title === "Ship Phase 6"));
+  const latest = await w.call("get_latest_handoff");
+  assert.match(latest.text, /step 10/);
+  const eleventh = await w.call("save_handoff", { summary: "Goal: step 11" });
+  assert.match(eleventh.text, /the oldest handoff was removed: "step 1"\./);
+  await w.client.close();
+});
+
+test("create_collection and save_context create, and save_context updates by name", async () => {
+  const w = await writer();
+  assert.match((await w.call("create_collection", { name: "Health" })).text, /Collections: General, Health\./);
+  assert.equal((await w.call("create_collection", { name: "health" })).error, true);
+  await w.call("create_note", { title: "Diet", text: "No sugar.", collection: "Health" });
+  await w.call("create_note", { title: "Sleep", text: "8 hours." });
+  const notes = (await w.stored()).notes;
+  const id = (title: string) => notes.find(n => n.title === title)!.id;
+  assert.match((await w.call("save_context", { name: "Me", note_ids: [id("Diet")], destination: "project" })).text, /^Saved the context "Me" for Claude Project instructions with 1 note: Diet\.$/);
+  const updated = await w.call("save_context", { name: "me", note_ids: [id("Diet"), id("Sleep"), "missing-id"] });
+  assert.match(updated.text, /with 2 notes: Diet, Sleep\. 1 id didn't match a note and was left out\.$/);
+  const bundles = (await w.stored()).bundles!;
+  assert.equal(bundles.length, 1);
+  assert.equal(bundles[0].target, "project", "the destination is kept when not given");
+  assert.match((await w.call("get_context", { name: "me" })).text, /Diet[\s\S]*Sleep/);
+  await w.client.close();
+});
+
+test("a connection without Create and edit can't call write tools even by name", async () => {
+  const app = await connectApp();
+  const client = await mcpClient(app.tokens.access_token);
+  const result = await client.callTool({ name: "create_note", arguments: { title: "X", text: "Y" } }).catch(error => ({ isError: true, content: [{ type: "text", text: String(error) }] }));
+  assert.equal(result.isError, true);
+  assert.equal((await readVault(app.uid)).version, 0);
+  await client.close();
+});
+

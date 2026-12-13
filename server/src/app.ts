@@ -52,7 +52,7 @@ export function createApp(config: Config, host = "127.0.0.1") {
   const perPerson = rateLimit({ ...tooMany("Too many requests from this account. Wait a minute and try again."), limit: limits.mcpPerMinute,
     keyGenerator: req => "uid:" + String(req.auth?.extra?.uid ?? "") });
   app.post("/mcp", signedIn, perPerson, async (req, res) => {
-    const server = createServer();
+    const server = createServer(req.auth);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { void transport.close(); void server.close(); });
     try {

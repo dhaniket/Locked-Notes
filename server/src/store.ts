@@ -3,7 +3,7 @@
 // only that document. Writes use the website's rules: applyAction from the shared core, version + 1, 768 KiB cap.
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import { applyAction, emptyVault, vaultSchema, type Action, type Vault } from "../../src/lib/vault.ts";
+import { actionSchema, applyAction, emptyVault, vaultSchema, type Action, type Vault } from "../../src/lib/vault.ts";
 
 export type Snapshot = { version: number; data: Vault };
 const maxBytes = 768 * 1024;
@@ -32,13 +32,17 @@ export async function readVault(uid: string): Promise<Snapshot> {
   return snapshot.exists ? parse(snapshot.data()) : { version: 0, data: emptyVault() };
 }
 
-/** Applies one action in a transaction, so a change made at the same time on the website is never overwritten. */
-export async function changeVault(uid: string, action: Action): Promise<Snapshot> {
+/** Applies a change in a transaction, so a change made at the same time on the website is never overwritten.
+    The change is an action, or a function that decides the actions from the vault as it is now (it may run again
+    if the vault changes meanwhile, and may throw an Error to refuse). Every action is checked against the shared schema. */
+export async function changeVault(uid: string, change: Action | ((vault: Vault) => Action | Action[])): Promise<Snapshot> {
   const ref = vaultRef(uid);
   return firestore().runTransaction(async tx => {
     const snapshot = await tx.get(ref);
     const current = snapshot.exists ? parse(snapshot.data()) : { version: 0, data: emptyVault() };
-    const next = { version: current.version + 1, data: applyAction(current.data, action) };
+    const actions = typeof change === "function" ? [change(current.data)].flat() : [change];
+    const data = actions.reduce((vault, action) => applyAction(vault, actionSchema.parse(action)), current.data);
+    const next = { version: current.version + 1, data };
     if (Buffer.byteLength(JSON.stringify(next)) > maxBytes) throw new Error("This vault is full. Shorten or remove a note before saving.");
     tx.set(ref, next);
     return next;

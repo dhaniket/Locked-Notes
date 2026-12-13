@@ -2,11 +2,13 @@
 
 A remote [MCP](https://modelcontextprotocol.io) server that lets Claude and ChatGPT work with a person's Locked Notes vault. It shares its rules with the website through `../src/lib/vault.ts` and stores data in the same Firestore document, `vaults/{uid}`.
 
-**Status: Phase 5.** Read tools and OAuth sign-in, deployed to Cloud Run by CI at `https://locked-notes-mcp-103769757649.asia-south1.run.app/mcp`. Write tools (Phase 6) come later.
+**Status: Phase 6.** Read and write tools, prompts and OAuth sign-in, deployed to Cloud Run by CI at `https://locked-notes-mcp-103769757649.asia-south1.run.app/mcp`. An activity log with undo (Phase 7) comes later.
 
 ## Tools
 
-All tools are read-only so far. Private details (`[[value]]` in notes) are always returned as placeholders such as `[PRIVATE]` or `[CLIENT]`, and searching never matches them.
+Private details (`[[value]]` in notes) are always returned as placeholders such as `[PRIVATE]` or `[CLIENT]`, and searching never matches them.
+
+**Read tools** (always offered):
 
 | Tool | What it does |
 | --- | --- |
@@ -16,6 +18,28 @@ All tools are read-only so far. Private details (`[[value]]` in notes) are alway
 | `list_contexts` | Saved contexts with their destinations |
 | `get_context` | A saved context exactly as Copy gives it on the website (`savedContextText` in the shared core): formatted for its destination, with the user's edits |
 | `get_latest_handoff` | The newest chat handoff, ready to continue, plus older ones |
+
+**Write tools**, offered only when the person allowed **Create and edit** when connecting. There are no delete tools.
+
+| Tool | What it does |
+| --- | --- |
+| `create_note` | A new note: title, text, type (preference, background, instruction), collection (default: the first), star |
+| `remember` | One thing to remember, as its own new note in General; the AI picks the title |
+| `edit_note` | Change one note: append, replace a unique piece of text (`find` + `replace_with`), rewrite the whole text, title, type, collection, star |
+| `save_handoff` | Save the AI's summary of this chat as a handoff (title from its Goal line; only the latest 10 are kept, and the result names any removed) |
+| `create_collection` | A new collection |
+| `save_context` | Create a saved context, or replace the notes and destination of the one with that name |
+
+**Private details stay safe when editing.** The AI only sees placeholders, so a rewrite could save `[PRIVATE]` over the real value. Edits therefore never need the hidden values: `find` must appear exactly once and must not touch a private detail, a whole rewrite is refused for notes with private details, and text containing a placeholder is refused. The AI can add new private details as `[[value]]`.
+
+Every change goes through the website's own `applyAction` in a version + 1 transaction (`changeVault` in `src/store.ts`), with the same limits (500 notes, 100 collections, 50 contexts, 768 KiB).
+
+**Prompts** (shown in Claude's menu for the connector):
+
+| Prompt | What it does |
+| --- | --- |
+| `handoff` | Sends the website's handoff prompt: the AI writes the summary in this chat, shows it, and saves it with `save_handoff`. Needs Create and edit. |
+| `continue` | Loads the latest handoff with `get_latest_handoff` and carries on from it. |
 
 ## Sign-in (OAuth 2.1)
 
@@ -31,7 +55,7 @@ Each person–app pair is one **connection** at `users/{uid}/connections/{client
 | Scope | Granted when | Allows |
 | --- | --- | --- |
 | `notes:read` | always | the read tools |
-| `notes:write` | ticked (default on) | create and edit tools (Phase 6) |
+| `notes:write` | ticked (default on) | the write tools and the `handoff` prompt |
 | `private:read` | ticked (default off) | real private values, only when a tool asks (later) |
 
 ## Run it locally

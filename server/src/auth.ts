@@ -10,3 +10,6 @@ export function userOf(authInfo: AuthInfo | undefined): string {
 
 /** Whether the person allowed this app to see private details (off unless they ticked it when connecting). */
 export const mayReadPrivate = (authInfo: AuthInfo | undefined) => !!authInfo?.scopes.includes(scopes.privateRead);
+
+/** Whether the person allowed this app to create and edit notes ("Create and edit" when connecting). */
+export const mayWrite = (authInfo: AuthInfo | undefined) => !!authInfo?.scopes.includes(scopes.write);
