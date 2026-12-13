@@ -48,6 +48,32 @@ npm run preview
 
 The build type-checks the source and writes the Firebase Hosting files to `dist/`. A live release requires the real Web app settings at build time. When you choose to publish, select your project explicitly with the Firebase CLI and deploy the included Hosting config, Firestore rules and indexes. Local development and builds do not publish anything.
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+- **Website tests and build:** `npm test`, then `npm run build` (type check plus production build).
+- **MCP server tests:** type check, then the OAuth and tool tests against the Auth and Firestore emulators.
+- **Firestore rules tests:** `tests/firebase.emulator.mjs` against the emulators.
+
+The checks use only the `demo-locked-notes` emulator project, so they need no secrets and never touch the live project.
+
+**Deploy:** after all three checks pass on a push to `main`, the **Deploy website** job builds a fresh `dist/` and runs `firebase deploy --only hosting`. Firestore rules are not deployed automatically: deploy them by hand with `firebase deploy --only firestore:rules` when they change.
+
+One-time setup in the GitHub repository, under **Settings > Environments > New environment**, named `production`:
+
+- **Environment variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` and `VITE_RECAPTCHA_SITE_KEY`, with the same values as your local `.env`. These are public in the browser anyway. Optionally add `VITE_MCP_SERVER_URL` once the server is deployed. Never add `VITE_APPCHECK_DEBUG_TOKEN`.
+- **Keyless sign-in variables:** `GCP_WORKLOAD_IDENTITY_PROVIDER` (`projects/<project number>/locations/global/workloadIdentityPools/github/providers/github-actions`) and `GCP_SERVICE_ACCOUNT` (the deploy service account's email). These are not secrets.
+- **Deployment branches:** allow `main` only.
+
+The deploy uses Workload Identity Federation, so no service account key exists. In Google Cloud:
+
+- The `github-deploy` service account has only the Firebase Hosting Admin and Firebase Viewer roles.
+- The `github` pool's OIDC provider trusts `https://token.actions.githubusercontent.com` with the condition `assertion.repository == 'dhaniket/Locked-Notes' && assertion.ref == 'refs/heads/main'`.
+- The pool's identities for that repository may impersonate the service account (Workload Identity User).
+
+Until that setup is done, the checks still pass and the deploy job fails at "Check the web settings are filled".
+
 ## Architecture and tradeoffs
 
 | Component | Implementation |

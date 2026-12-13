@@ -1,0 +1,150 @@
+# CI/CD for Locked Notes.
+# CI (every push and pull request): three checks run side by side on fresh Linux machines.
+# CD (pushes to main only): once all three pass, build the website and deploy it to Firebase Hosting.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:          # pull requests into any branch get the checks, never a deploy
+  workflow_dispatch:     # adds a "Run workflow" button on the Actions tab
+
+# The workflow's GitHub token may only read the code. A job that needs more asks for it itself.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the checks still running for the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FIREBASE_TOOLS_VERSION: 15.39.0   # the Firebase CLI version tested locally
+
+jobs:
+  # 1. Website: unit tests, then type check and production build (npm run build does both).
+  web:
+    name: Website tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5                 # download the repository
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm                              # reuse downloaded packages between runs
+      - run: npm ci                               # install exactly what package-lock.json says
+      - run: npm test
+      - run: npm run build
+
+  # 2. MCP server: type check, then the OAuth and tool tests against the Auth and Firestore emulators.
+  server:
+    name: MCP server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+      - uses: actions/setup-java@v5               # the emulators run on Java
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Cache the emulator downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ env.FIREBASE_TOOLS_VERSION }}
+      - run: npm install --global firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }}
+      - run: npm ci                               # the server shares src/lib/vault.ts, which needs zod from here
+      - run: npm ci
+        working-directory: server
+      - run: npm run typecheck
+        working-directory: server
+      - run: npm test                             # starts the emulators with the demo project, runs the tests, stops them
+        working-directory: server
+
+  # 3. Firestore rules: people can't read each other's vaults, connected apps, Delete my data.
+  rules:
+    name: Firestore rules tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Cache the emulator downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ env.FIREBASE_TOOLS_VERSION }}
+      - run: npm install --global firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }}
+      - run: npm ci
+      - run: firebase emulators:exec --only "auth,firestore" --project demo-locked-notes "node tests/firebase.emulator.mjs"
+
+  # CD: deploy the website. Runs only for pushes to main, and only when all three checks passed.
+  deploy:
+    name: Deploy website
+    needs: [web, server, rules]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The "production" environment holds the settings below; GitHub lists each deploy under Deployments.
+    environment:
+      name: production
+      url: https://lockednotes.web.app
+    # id-token: write lets this job ask GitHub for a signed token saying "this run is dhaniket/Locked-Notes on main".
+    # Google checks that token (Workload Identity Federation) and lends the job the deploy account for about an hour. No key is stored anywhere.
+    permissions:
+      contents: read
+      id-token: write
+    # Never cancel a deploy halfway; a newer one waits for it to finish.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      # Public web settings (they end up in the browser anyway), stored as environment variables, not secrets.
+      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+      VITE_RECAPTCHA_SITE_KEY: ${{ vars.VITE_RECAPTCHA_SITE_KEY }}
+      VITE_MCP_SERVER_URL: ${{ vars.VITE_MCP_SERVER_URL }}
+      # Only checked by the step below; the sign-in step reads them straight from vars.
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the web settings are filled
+        run: |
+          missing=0
+          for name in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID VITE_RECAPTCHA_SITE_KEY GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT; do
+            if [ -z "${!name}" ]; then echo "::error::Missing variable $name in the production environment"; missing=1; fi
+          done
+          exit $missing
+      - run: npm ci
+      - run: npm run build                        # always a fresh dist/, never a stale one
+      - name: Sign in to Google Cloud as the deploy account (keyless)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - run: npm install --global firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }}
+      # Website only. Firestore rules stay a manual deploy, so a pushed mistake can't open up the database.
+      - run: firebase deploy --only hosting --project lockednotes --non-interactive

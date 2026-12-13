@@ -13,3 +13,13 @@ service-account*.json
 coverage/
 .DS_Store
 Thumbs.db
+
+# Short-lived Google credentials file that google-github-actions/auth writes during a CI run
+gha-creds-*.json
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+# Local tool settings and emulator data exports
+.claude/settings.local.json
+emulator-data/
