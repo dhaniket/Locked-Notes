@@ -1,128 +1,198 @@
 # Locked Notes
 
-A personal workspace for notes, preferences and instructions you want to reuse in AI chats. Organize notes by collection, search and star them, then use **Build context** to copy a selection into ChatGPT or Claude.
+[![CI/CD](https://github.com/dhaniket/Locked-Notes/actions/workflows/ci.yml/badge.svg)](https://github.com/dhaniket/Locked-Notes/actions/workflows/ci.yml)
 
-## First run on Windows
+**Your personal vault of context for AI chats.** Save the preferences, background and instructions you keep retyping, then bring them into any AI chat: copy them from the website into ChatGPT, Claude, Gemini or any other assistant, or connect an AI app that supports MCP so it can read and update your vault directly.
 
-1. Extract this ZIP into a fresh folder. Open the folder containing `package.json` in VS Code.
-2. Use Node.js 24 LTS (24.12 or newer) with npm. In the integrated PowerShell terminal, run:
+**Live:** [lockednotes.web.app](https://lockednotes.web.app) · **MCP server:** `https://locked-notes-mcp-103769757649.asia-south1.run.app/mcp`
+
+## What it does
+
+- **Notes in collections.** Write notes as preferences, background or instructions, group them in collections, search and star them. Templates help with the first ones.
+- **Build context.** Pick notes and copy them formatted for where they go: a new chat, Claude Project instructions, ChatGPT custom instructions, or a `CLAUDE.md` / `AGENTS.md` file. Edit the preview, then save the selection as a named **saved context**.
+- **Private details.** Wrap anything in `[[ ]]`, such as `[[Acme Corp]]` or `[[CLIENT: Acme Corp]]`, and it is copied as `[PRIVATE]` or `[CLIENT]`. AI apps only ever see the placeholder.
+- **Chat handoffs.** When a chat gets long, save a summary (goal, decisions, current state, next steps) and continue in a new chat. The 10 latest are kept.
+- **Use it from your AI app.** Connect Locked Notes to any AI app that supports MCP connectors (such as Claude or ChatGPT) and ask in plain words: "what's in my Locked Notes vault?", "add this to my About me note", "save a handoff of this chat to Locked Notes".
+- **Stay in control.** See and disconnect connected AI apps, review everything an AI changed in the last 30 days and **undo** it, export or import your vault, or delete all your data.
+
+Use it as a guest (notes stay in the browser tab) or sign in with Google for a private vault on every device. Anything written as a guest moves into your account when you sign in.
+
+## Use it with your AI app
+
+**Any AI chat, by copy and paste.** Select notes, choose **Build context**, pick the destination and copy. It works with every assistant, with nothing to connect.
+
+**Connected directly, through MCP.** Locked Notes is a remote MCP server with standard OAuth sign-in, so any AI app that can add a custom MCP connector by URL can use it. It has been tested with Claude; the menu names below differ a little between apps.
+
+1. In your AI app, add a **custom connector** (in Claude: Settings → Connectors → Add custom connector; in ChatGPT: a custom connector in the connectors settings, which may need developer mode). Name it Locked Notes and enter the MCP server URL above.
+2. Click **Connect**. The app sends you to **lockednotes.web.app/connect**: sign in with Google and choose what the app may do. Reading is always included. **Create and edit** is on by default.
+3. In a chat, turn Locked Notes on in the tools menu and ask away. The app asks before each change.
+
+| Try | The app uses |
+| --- | --- |
+| "What's in my Locked Notes vault?" | `vault_overview` |
+| "Find my notes about TypeScript" | `search_notes`, `get_note` |
+| "Load my saved context Work" | `get_context` |
+| "Continue from my latest Locked Notes handoff" | `get_latest_handoff` |
+| "Remember in Locked Notes that I prefer metric units" | `remember` |
+| "After the 4th line of About me, add 'male' as private" | `edit_note` |
+| "Save a handoff of this chat to Locked Notes" | `save_handoff` |
+
+**Say "Locked Notes".** Many AI apps, including Claude and ChatGPT, have their own built-in memory, and a plain "remember that…" usually goes there instead of your vault. Naming Locked Notes makes the app use it. If you don't use the app's own memory, you can turn it off in that app's settings.
+
+On the website, **Account → Connected apps** lists connected apps with **Disconnect** (it stops them at once), and **Account → Open AI activity** lists every change an AI app made, with **Undo**.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Browser["Browser<br/>React app"] -- "Google sign-in" --> Auth["Firebase Auth"]
+  Browser -- "owner-only rules,<br/>App Check" --> DB[("Cloud Firestore")]
+  Hosting["Firebase Hosting"] -- "serves" --> Browser
+  Claude["Claude or another<br/>MCP client"] -- "MCP over HTTPS<br/>OAuth 2.1 token" --> Server["MCP server<br/>Node.js on Cloud Run"]
+  Server -- "Admin SDK,<br/>one person's data per token" --> DB
+  Server -. "sign-in and consent<br/>on /connect" .-> Browser
+  CI["GitHub Actions"] -- "tests, then deploy" --> Hosting
+  CI -- "tests, then deploy" --> Server
+```
+
+| Data | Where | Who can reach it |
+| --- | --- | --- |
+| A person's vault (notes, collections, saved contexts) | `vaults/{uid}`, one versioned document | The owner, from the website (security rules); the MCP server for the signed-in person |
+| Connected AI apps | `users/{uid}/connections/{clientId}` | Written by the server; the owner can read and delete (Disconnect) |
+| AI activity | `users/{uid}/activity/{id}`, kept 30 days | Written by the server; the owner can read, delete and mark an entry undone |
+| OAuth clients, requests, codes, refresh tokens | `oauthClients`, `oauthRequests`, `oauthCodes`, `oauthSecrets`, `oauthStats` | Server only: no security rule, so browsers can't reach them |
+
+**Design decisions**
+
+- **One shared core.** `src/lib/vault.ts` holds the data model, Zod validation and every change (`applyAction`). The website and the MCP server both use it, so a note edited by Claude follows exactly the same rules and limits as one edited on the site.
+- **Optimistic concurrency.** Every save is a Firestore transaction that raises the vault's version by exactly 1, and the rules enforce that. A change made in another tab, or by an AI app at the same moment, is never silently overwritten.
+- **OAuth 2.1 for AI apps.** The server is its own authorization server, with discovery, dynamic client registration, PKCE, scoped consent on the website, 1-hour signed access tokens and rotating refresh tokens stored only as hashes. Each token is bound to a versioned connection, so Disconnect, reconnecting or revoking stops older tokens at once.
+- **Private details stay private.** AI apps see placeholders, and searching never matches hidden values. Edits never need them: a replacement must not touch a private part, a whole rewrite is refused for notes that have one, and writing a placeholder back is refused.
+- **Audit log with conflict-safe undo.** Each AI change records what it touched, before and after, in the same transaction as the change. Undo restores exactly that and refuses if any of it has changed since.
+- **Cost controls.** Per-person and per-IP rate limits, a daily cap on app registrations, Firestore TTL clean-up of expired records, at most one Cloud Run instance, a Cloud Run spend cap and budget alerts.
+
+## Tech stack
+
+| Area | Technologies |
+| --- | --- |
+| Website | React 19, TypeScript, Vite, lucide-react |
+| Backend | Node.js 24, TypeScript, Express 5, MCP TypeScript SDK (Streamable HTTP), firebase-admin, Zod, esbuild, Docker |
+| Data and identity | Cloud Firestore, Firebase Authentication (Google), App Check (reCAPTCHA Enterprise) |
+| Hosting and delivery | Firebase Hosting, Google Cloud Run, Artifact Registry, Secret Manager, GitHub Actions with Workload Identity Federation |
+| Testing | Node's test runner, Firebase Auth and Firestore emulators |
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | The website: `workspace.tsx` (main screen), `dialogs.tsx` (editor, builder, handoff, account, AI activity), `connect.tsx` (AI app consent page) |
+| `src/lib/vault.ts` | The shared core: data model, validation, changes, formatting, private details, merge, undo |
+| `src/lib/storage.ts`, `src/lib/firebase.ts` | Firestore and Firebase Auth for the website |
+| `server/` | The MCP server for AI apps: tools, OAuth, Firestore access, Dockerfile ([server/README.md](server/README.md)) |
+| `tests/` | Core unit tests and the Firestore rules test |
+| `firestore.rules`, `firebase.json` | Security rules; Hosting config with security headers (CSP and others) |
+| `.github/workflows/ci.yml` | CI/CD |
+
+## Security
+
+- **Firestore rules:** only the owner reads or changes their vault. Writes must raise the version by 1 and keep the vault's shape and size bounds. Listing all vaults is denied.
+- **App Check** is enforced, so only the real website can use the Firebase project. The browser API key is restricted.
+- **Headers:** a strict Content-Security-Policy, Permissions-Policy, X-Frame-Options and others (`firebase.json`).
+- **The MCP server** accepts only its own host name and requires a valid token on every call. Write tools exist only for connections allowed to create and edit, and there are no delete tools.
+- **Delete my data** deletes the vault, connected apps and AI activity, then the sign-in.
+- **No secrets in the repository.** Deploys are keyless, and the server's token secret lives in Secret Manager.
+
+## Testing and CI/CD
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+| Job | What it checks |
+| --- | --- |
+| Website tests and build | Core unit tests (`npm test`), then type check and production build |
+| MCP server tests | Type check, bundle, then the full OAuth flow, every tool, the limits and AI activity against the Auth and Firestore emulators |
+| Firestore rules tests | Who can read and change what, including connected apps, AI activity, undo and Delete my data (`tests/firebase.emulator.mjs`) |
+
+The checks use only the `demo-locked-notes` emulator project, so they need no secrets and never touch live data. When all three pass on `main`:
+
+- **Deploy website** builds a fresh `dist/` and deploys Firebase Hosting.
+- **Deploy MCP server** builds `server/Dockerfile`, pushes it to Artifact Registry and deploys Cloud Run (`asia-south1`). It only runs when `server/` or `src/lib/vault.ts` changed, or by hand with **Run workflow**.
+
+Firestore rules are deployed by hand on purpose: `firebase deploy --only firestore:rules`.
+
+## Development
+
+### Run the website
+
+Use Node.js 24 (24.12 or newer).
 
 ```powershell
+git clone https://github.com/dhaniket/Locked-Notes.git
+cd Locked-Notes
 npm ci
 npm run dev
 ```
 
-3. Open the local URL printed by Vite. Pick a template or write a **New note**, then try **Build context** and **Copy**. Without Firebase settings you use the site as a guest: notes stay in that browser tab until it is closed.
-4. To work with Codex, leave the dev server running, open a second terminal in the same folder, and start `codex` if installed. Project guidance is in `AGENTS.md`.
+Open the local URL Vite prints. Without Firebase settings you use the site as a guest. `AGENTS.md` has guidance for AI coding agents working on this repository.
 
-## Connect your own Firebase project when ready
+### Connect your own Firebase project
 
-1. Create or choose a Firebase project and register a **Web app** in Project settings. Copy its web configuration.
-2. In Authentication → Sign-in method, enable **Google** and select a support email. In Authentication → Settings → Authorized domains, add **localhost** if needed. Use **localhost** in your browser for this flow.
-3. Create the default Cloud Firestore database in production mode and choose its region. In Firestore → Rules, publish the included `firestore.rules` before using account storage. Publishing rules applies to the selected database; these rules are intended for a dedicated Locked Notes project.
-4. At the project root:
+1. Create a Firebase project and register a **Web app** (Project settings). Copy its web configuration.
+2. In Authentication → Sign-in method, enable **Google**. Under Authorized domains, keep **localhost**, and use localhost in the browser.
+3. Create the default Cloud Firestore database and publish `firestore.rules` (Firestore → Rules, or `firebase deploy --only firestore:rules`).
+4. Copy `.env.example` to `.env.local` and fill in the four `VITE_FIREBASE_*` values. They are public browser identifiers, not secrets. For App Check, also set `VITE_RECAPTCHA_SITE_KEY`, and for local use a registered `VITE_APPCHECK_DEBUG_TOKEN` (never commit it).
+5. Restart the dev server and sign in with Google.
 
-```powershell
-Copy-Item .env.example .env.local
-```
+### Run everything locally on the emulators
 
-Fill in the four `VITE_FIREBASE_*` settings in `.env.local` from the Web app config. Keep the emulator switch false for a real Firebase project. These are browser app identifiers. Service account keys and admin credentials belong outside the frontend.
-5. Restart the dev server, open its localhost URL, and click **Sign in with Google**. Create a note, refresh and confirm it is still available. Everything written as a guest in that tab moves into the account automatically after signing in.
-
-## Local emulator option
-
-For simulated Google sign-in and private account testing on your laptop, use Java 21+ and the Firebase CLI (tested with 15.38.1). The website itself runs with npm alone. Keep the CLI as separate tooling.
-
-- Put `VITE_USE_FIREBASE_EMULATORS=true` in `.env.local`. This uses the fixed demo project ID and local ports. The development app ignores any cloud project identifiers in this mode.
-- In terminal 1, run `firebase emulators:start --only "auth,firestore" --project demo-locked-notes`.
-- In terminal 2, run `npm run dev`. Open the local URL and use the simulated provider.
-- To run the integration check, stop the manual emulators first. Run `firebase emulators:exec --only "auth,firestore" --project demo-locked-notes "node tests/firebase.emulator.mjs"`. This test creates synthetic users and checks access rules, including Delete my data.
-
-## Checks and build
+With Java 21+ and the Firebase CLI (tested with 15.39.0), nothing touches a real project:
 
 ```powershell
-npm test
-npm run build
-npm run preview
+firebase emulators:start --only "auth,firestore" --project demo-locked-notes   # terminal 1
+npm run dev:emulators                                                          # terminal 2: the website
+cd server; npm install; npm run dev                                            # terminal 3: the MCP server
 ```
 
-The build type-checks the source and writes the Firebase Hosting files to `dist/`. A live release requires the real Web app settings at build time. When you choose to publish, select your project explicitly with the Firebase CLI and deploy the included Hosting config, Firestore rules and indexes. Local development and builds do not publish anything.
+Sign in on the local site with the simulated Google provider. To try the server from an AI app on the same computer, for example Claude Code: `claude mcp add --transport http locked-notes-local http://127.0.0.1:8787/mcp`.
 
-## CI/CD (GitHub Actions)
+### Checks
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+```powershell
+npm test                 # core unit tests
+npm run build            # type check and production build (dist/)
+firebase emulators:exec --only "auth,firestore" --project demo-locked-notes "node tests/firebase.emulator.mjs"   # rules test
+cd server; npm run typecheck; npm test   # server tests (start their own emulators)
+```
 
-- **Website tests and build:** `npm test`, then `npm run build` (type check plus production build).
-- **MCP server tests:** type check, then the OAuth and tool tests against the Auth and Firestore emulators.
-- **Firestore rules tests:** `tests/firebase.emulator.mjs` against the emulators.
+### Deploying
 
-The checks use only the `demo-locked-notes` emulator project, so they need no secrets and never touch the live project.
+Pushing to `main` deploys through CI. For a manual website deploy, **build first**, because `firebase deploy` uploads `dist/` as it is: `npm run build`, then `firebase deploy --only hosting`.
 
-**Deploy:** after all three checks pass on a push to `main`, the **Deploy website** job builds a fresh `dist/` and runs `firebase deploy --only hosting`. Firestore rules are not deployed automatically: deploy them by hand with `firebase deploy --only firestore:rules` when they change.
+One-time CI setup, in the GitHub repository under **Settings → Environments → `production`** (deployment branches: `main` only):
 
-**MCP server:** after the same three checks, the **Deploy MCP server** job builds `server/Dockerfile` and deploys it to Cloud Run (`asia-south1`), only when `server/` or `src/lib/vault.ts` changed. Its cost limits and one-time Google Cloud setup are in [server/README.md](server/README.md#deploy-cloud-run). It also needs `VITE_MCP_SERVER_URL` in the `production` environment; the website uses the same value to reach the server from `/connect`.
+- **Variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_RECAPTCHA_SITE_KEY`, `VITE_MCP_SERVER_URL`, plus `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` for keyless sign-in. None of them are secrets. Never add the App Check debug token.
+- **Google Cloud:** a `github` Workload Identity pool whose OIDC provider trusts `https://token.actions.githubusercontent.com` with the condition `assertion.repository == 'dhaniket/Locked-Notes' && assertion.ref == 'refs/heads/main'`, and a `github-deploy` service account it may impersonate, with Firebase Hosting Admin, Firebase Viewer and the Cloud Run deploy roles. The server's own setup (Artifact Registry, Secret Manager, its runtime account, TTL policies, budgets) is in [server/README.md](server/README.md#deploy-cloud-run).
 
-One-time setup in the GitHub repository, under **Settings > Environments > New environment**, named `production`:
+## Features in detail
 
-- **Environment variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` and `VITE_RECAPTCHA_SITE_KEY`, with the same values as your local `.env`. These are public in the browser anyway. Optionally add `VITE_MCP_SERVER_URL` once the server is deployed. Never add `VITE_APPCHECK_DEBUG_TOKEN`.
-- **Keyless sign-in variables:** `GCP_WORKLOAD_IDENTITY_PROVIDER` (`projects/<project number>/locations/global/workloadIdentityPools/github/providers/github-actions`) and `GCP_SERVICE_ACCOUNT` (the deploy service account's email). These are not secrets.
-- **Deployment branches:** allow `main` only.
+- **Saved contexts** remember their notes, order, destination and any preview edits. They reference notes, so editing a note updates every context that uses it. Preview edits are carried over by a line-based merge when notes are added or removed.
+- **Destinations** format context as a chat message, Claude Project instructions, ChatGPT custom instructions (with a 1,500-character check), or a downloadable `CLAUDE.md` or `AGENTS.md`.
+- **Private details** are hidden by default in the builder, including in preview edits and in values changed while they were shown.
+- **Handoffs** have their own sidebar section and show no collection. A handoff without a title is named from its Goal line. Saving an 11th removes the oldest, but a note whose type was changed away from Handoff is never removed, and imports never remove any.
+- **Collections** can be renamed, recolored or deleted. Deleting moves their notes to another collection or deletes them, and the last collection can't be deleted.
+- **Guest carry-over and Import from file** use one merge (`mergeVault`). New notes, collections and saved contexts are added and nothing is replaced. Identical notes are skipped, and a taken context name becomes "Name (2)". Export vault writes readable JSON, so export plus import also works as a backup and restore.
+- **Safer editing:** dialogs ask before discarding unsaved changes, and an editor refuses to save over a newer version of a note.
+- **Sign-in** uses a Google pop-up, with a same-tab redirect fallback for phone and in-app browsers.
+- **Limits:** 500 notes, 100 collections, 50 saved contexts and 768 KiB per vault.
 
-The deploy uses Workload Identity Federation, so no service account key exists. In Google Cloud:
+## Limitations
 
-- The `github-deploy` service account has only the Firebase Hosting Admin and Firebase Viewer roles.
-- The `github` pool's OIDC provider trusts `https://token.actions.githubusercontent.com` with the condition `assertion.repository == 'dhaniket/Locked-Notes' && assertion.ref == 'refs/heads/main'`.
-- The pool's identities for that repository may impersonate the service account (Workload Identity User).
+- A vault is a single Firestore document, which keeps saving simple and atomic but caps its size. A larger or collaborative product would store notes as separate documents.
+- Security rules check ownership, versions and the vault's overall shape, not every field of every note. Zod validation in the shared core covers that for the website and the server, but it isn't a security boundary.
+- Notes are access-controlled and encrypted at rest by Google, not end-to-end encrypted.
+- The **See private details** permission on `/connect` is reserved: no tool reveals private values yet.
+- The website doesn't refresh by itself after an AI app changes the vault. Reload to see the change.
+- AI apps without MCP prompt support (including the Claude app tested in December 2026) don't show the `handoff` and `continue` prompts. Asking in plain words works the same.
 
-Until that setup is done, the checks still pass and the deploy job fails at "Check the web settings are filled".
+## Dependency notes
 
-## Architecture and tradeoffs
-
-| Component | Implementation |
-| --- | --- |
-| Frontend | React + TypeScript built with Vite. Main screens and styles live in `src/workspace.tsx`, `src/dialogs.tsx` and `src/globals.css`. |
-| Identity | Firebase Authentication with the Google provider. Account changes remount the workspace under the new UID. |
-| Private notes | Firestore stores one versioned document at `vaults/{uid}` containing notes, collections and optional bundles. Security rules allow individual document reads, writes and deletion only by its owner. Collection-wide reads are disabled. |
-| Consistency | Transactions initialize a new vault and compare revisions on saves. A stale edit reloads the latest data and lets the user review before retrying. |
-| Scope | A personal vault is limited to 500 notes, 100 collections, 50 saved contexts and a conservative 768 KiB serialized write budget. Edited previews saved with contexts count toward that budget. A larger or collaborative product would benefit from separate note documents. |
-| Portability | `src/lib/vault.ts` contains note validation, edits, merging vaults (guest carry-over and file import), templates, context formatting, preview-edit merging and private-detail hiding independently of Firebase. |
-
-The app has no Cloudflare or Drizzle runtime and requires no local SQL migration. This is a fresh Firebase data store; an existing hosted account's records are separate. The AI workflow uses copy and paste.
-
-## Dependency choices
-
-Direct dependencies are pinned, and `package-lock.json` records the pinned versions. The npm script policy skips Firebase's install-time config discovery because the app passes its config explicitly. It also skips protobufjs's optional version-scheme notifier. The Firebase CLI used for optional emulator and cloud operations is separate from the app's dependency tree.
-
-The existing lockfile pins the Firestore SDK’s transitive Node gRPC dependency to 1.14.7. The SDK resolved 1.9.16 on its own, which npm audit flagged. Recheck this scoped override when upgrading Firebase.
-
-
-## Improvements in this revision
-
-- **Chat handoff:** copy a summary prompt into a long chat and paste the reply back. It is saved as a Handoff note when the dialog closes (**Don't save** discards it). Handoffs have their own **Handoffs** section in the sidebar and don't appear in Overview or collections (no collection is shown for them; cards show when each was saved). A handoff saved without a title is named from the summary's **Goal** line, or else the date and time. Only the **10 latest** are kept: saving another removes the oldest, but a note whose type is changed away from Handoff is never removed, and imports never remove any. Deleting a collection keeps the handoffs stored with it. Select **Build context** on a handoff to continue in a new chat.
-- **Build context from any note:** every note card has **Build context** and **Copy**. The builder lists notes in the order they are ticked, has an inline **+ Add a note** form that ticks the new note, and its pencil opens the full note editor on top.
-- **Saved contexts:** give a selection a name and it autosaves (listed under Saved contexts in the sidebar; stored as `bundles`). A saved context remembers its notes, their order, its destination and any preview edits. It references notes, so editing a note updates every saved context that uses it. Closing an unnamed selection with changes offers **Save this as a context?**.
-- **Editable preview:** the builder's preview can be edited before copying. When notes are ticked or unticked, edits are carried over by a line-based merge; only an edit to a note that was removed asks to update the preview.
-- **Destinations:** format context as a new chat message (each note as its title and text), Claude Project instructions, ChatGPT custom instructions (with a 1,500-character check), or a downloadable CLAUDE.md or AGENTS.md file.
-- **Private details:** wrap text in `[[ ]]` (or use Mark as private) to copy it as `[PRIVATE]`, or `[[LABEL: text]]` to copy it as `[LABEL]`. The builder hides them by default; with Hide ticked they stay hidden in preview edits too, including a value changed while they were shown.
-- **Onboarding:** guests and new accounts start with an empty vault in one **General** collection, with fill-in-the-blank templates (templates belong to Personal, Work or Learning and are offered where those collections exist; General offers all). A guest's notes stay in the browser tab and can be imported after signing in.
-- **Safer editing:** the note editor, Chat handoff and builder ask before discarding unsaved changes, inside the site rather than with a browser prompt. Esc closes only the top dialog. A note editor refuses to save over a newer version of the note.
-- **Deployment note:** saved contexts are an optional `bundles` list in `vaults/{uid}`; each may also carry an optional `target` and `edit`. Publish the updated `firestore.rules` together with the new Hosting build; with the old rules, saving bundles and creating new accounts fails. Delete my data also needs the current rules, which let owners delete their own vault; run `firebase deploy --only firestore:rules`.
-
-- Shared vault validation checks note and collection shape, unique identifiers, and references to existing collections. Malformed guest data is not silently overwritten; the guest can retry or explicitly start over.
-- Stale editor retries are blocked after a version conflict. Copy unsaved text and reopen the note to review the latest revision before writing.
-- **Guest carry-over and Import from file** use one merge (`mergeVault`): notes, collections and saved contexts (with destination and edits) are added; nothing in the vault is replaced. A note already present (same collection name, title, text and type) is skipped; a changed note is added as a separate note; a saved context with a taken name becomes "Name (2)". A merge that would pass a limit adds nothing. Import from file is in Account and reads files made by Export vault.
-- Note icon picker, character count, context selection controls and context length display.
-- Signed-in users can export the vault as readable JSON via Account. Import from file adds anything in such a file that is missing from the vault, so it also works as a restore. Keep the export private.
-- **Sign-in** uses a Google pop-up and falls back to a same-tab redirect where pop-ups are blocked (some phone and in-app browsers). Account shows the Google name, email and profile picture (allowed in the CSP from `lh3.googleusercontent.com`); the sidebar account box opens it. Signing out shows a short notice that the notes are safe.
-- **AI apps (MCP):** the MCP server in `server/` lets Claude and ChatGPT use the vault (see `server/README.md`). An app connecting sends the person to **`/connect`**, where they sign in and choose permissions; Account → **Connected apps** lists connections (`users/{uid}/connections/{clientId}`, readable and deletable only by the owner) with **Disconnect**. Delete my data disconnects every app.
-- **AI activity and undo:** every change an AI app makes is recorded by the server in the same transaction (`users/{uid}/activity/{id}`, kept 30 days): which app, which tool, a one-line summary, and what each touched note, collection or saved context looked like before and after (`diffVault` in `src/lib/vault.ts`). Account → **AI activity** lists them with **Undo**, which restores the vault and marks the entry undone in one transaction (`undoChange`), and refuses if any touched item changed again afterwards. The owner can read and delete their activity and may only mark an entry undone; Delete my data deletes it. Set `VITE_MCP_SERVER_URL` to the server's address; `npm run dev:emulators` runs the site against the emulators.
-- **Say "Locked Notes" when you ask an AI app to remember something.** Claude and ChatGPT have their own built-in memory, and a plain "Remember that I like green tea" usually goes there, not into your vault. Name the vault to use Locked Notes: "Remember in Locked Notes that I like green tea", "Save to my Locked Notes vault: …", "Save a handoff of this chat to Locked Notes". If you don't use the app's own memory, you can turn it off in that app's settings.
-- **Collections** can be renamed, recolored or deleted with the pencil next to a collection title. Deleting moves its notes to another collection (the default) or deletes them, removing them from saved contexts; the last collection can't be deleted.
-- **Delete my data** (Account): type DELETE and confirm with Google; the vault document is deleted, then the Firebase sign-in, and the page returns to the guest workspace. It can't be undone.
-- Hosting adds basic anti-framing, MIME-sniffing and referrer headers without changing Google popup authentication configuration.
-
-## Verification and limitations
-
-The Firebase storage path, document format, existing note limits and UI theme are retained; no database migration or new runtime dependency is introduced. Unit tests cover the new pure functions and validation, and the emulator script adds negative rule tests. `npm test`, `npm run build` and the emulator test pass for this revision. Run `npm ci`, `npm test`, `npm run build` and the emulator command above before replacing the original project or deploying.
-
-The existing single-document model deliberately keeps the application simple and compatible with existing accounts. The rules enforce ownership, revision increments and top-level shape/size bounds, but do not enforce the schema of every element of the arrays; Zod is client-side validation, not a security boundary. A future per-note document model would permit per-note rules and more granular writes, but requires a migration and compatibility testing. Vault contents are access-controlled, not end-to-end encrypted. Account deletion and data restoration are not implemented. The Firebase Spark plan can be used within its quotas; verify current service limits and configure the correct project before any deployment.
+Direct dependencies are pinned, and the lockfiles record exact versions. The npm script policy skips Firebase's install-time config discovery (the app passes its config explicitly) and protobufjs's optional version notifier. The Firestore SDK's transitive gRPC dependency is pinned to 1.14.7 by an override, because the version it resolved on its own was flagged by npm audit. Recheck that override when upgrading Firebase.
