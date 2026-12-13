@@ -28,6 +28,8 @@ const changes = { ...adds, destructiveHint: true };
 /** The website's default icon and colour for each type. */
 const look = { Preference: { icon: "pen", color: "violet" }, Context: { icon: "layers", color: "mint" }, Instruction: { icon: "list", color: "blue" }, Session: { icon: "history", color: "blue" } } as const;
 const noteTypes = ["preference", "background", "instruction"] as const;
+/** How to write a private detail; repeated on every write tool, because some apps don't pass the server's instructions on. */
+const privateHow = "To save something as private, wrap it in double square brackets: [[male]], or with a label, [[CLIENT: Acme Corp]]. It is stored for the user and shown to AI apps only as a placeholder such as [PRIVATE] or [CLIENT].";
 
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 const problem = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }], isError: true });
@@ -267,10 +269,10 @@ function registerWriteTools(server: McpServer) {
 
   server.registerTool("create_note", {
     title: "Create a note",
-    description: "Saves a new note in the user's vault. Use it when the user asks to save or note something. Mark private details (names, clients, personal facts the user wants hidden) as [[value]] or [[LABEL: value]]; they are then shown to AI apps only as placeholders. For a chat summary use save_handoff instead.",
+    description: "Saves a new note in the user's vault. Use it when the user asks to save or note something. " + privateHow + " Use it for anything the user calls private or secret. For a chat summary use save_handoff instead.",
     inputSchema: {
       title: z.string().max(100).describe("A short title."),
-      text: z.string().max(16000).describe("The note's content."),
+      text: z.string().max(16000).describe("The note's content. Private parts as [[value]]."),
       type: noteType,
       collection: z.string().max(70).optional().describe("The collection's name (default: the first collection). Must already exist."),
       starred: z.boolean().optional().describe("true to star it.")
@@ -280,10 +282,10 @@ function registerWriteTools(server: McpServer) {
 
   server.registerTool("remember", {
     title: "Remember something",
-    description: "Quickly saves one thing the user wants remembered (\"remember that I…\") as its own new note in General. Choose a short, specific title. Use one note per separate thing. Mark private details as [[value]].",
+    description: "Quickly saves one thing the user wants remembered (\"remember that I…\") as its own new note in General. Choose a short, specific title. Use one note per separate thing. " + privateHow,
     inputSchema: {
       title: z.string().max(100).describe("A short, specific title, e.g. \"Prefers metric units\"."),
-      text: z.string().max(16000).describe("What to remember, in the user's words where possible."),
+      text: z.string().max(16000).describe("What to remember, in the user's words where possible. Private parts as [[value]]."),
       type: noteType
     },
     annotations: adds
@@ -291,13 +293,13 @@ function registerWriteTools(server: McpServer) {
 
   server.registerTool("edit_note", {
     title: "Edit a note",
-    description: "Changes one note. Give only what should change. For the text, use exactly one of: append (adds a new line at the end), find with replace_with (replaces a piece of text that appears exactly once; to insert after a line, find that line and replace it with the line plus the new text), or text (rewrites the whole text, only for notes without private details). Parts shown as placeholders such as [PRIVATE] can't be changed and must never be written back. Read the note with get_note first.",
+    description: "Changes one note. Give only what should change. For the text, use exactly one of: append (adds a new line at the end), find with replace_with (replaces a piece of text that appears exactly once; to insert after a line, find that line and replace it with the line plus the new text), or text (rewrites the whole text, only for notes without private details). " + privateHow + " For example, to add \"male\" as private after the line \"City: Pune\": find \"City: Pune\", replace_with \"City: Pune\\n[[male]]\". Existing private parts, shown as placeholders such as [PRIVATE], can't be changed and must never be written back. Read the note with get_note first.",
     inputSchema: {
       id: z.string().min(1).max(70).describe("The note's id, from search_notes or get_note."),
-      append: z.string().max(16000).optional().describe("Text to add at the end, on a new line."),
+      append: z.string().max(16000).optional().describe("Text to add at the end, on a new line. Private parts as [[value]]."),
       find: z.string().max(16000).optional().describe("Exact text in the note to replace (copy it from get_note)."),
-      replace_with: z.string().max(16000).optional().describe("The text to put in place of find (may be empty to remove it)."),
-      text: z.string().max(16000).optional().describe("The complete new text. Only for notes without private details."),
+      replace_with: z.string().max(16000).optional().describe("The text to put in place of find (may be empty to remove it). Private parts as [[value]]."),
+      text: z.string().max(16000).optional().describe("The complete new text. Only for notes without private details. Private parts as [[value]]."),
       title: z.string().max(100).optional().describe("A new title."),
       type: noteType.describe("A new type."),
       collection: z.string().max(70).optional().describe("Move the note to this collection (name)."),
@@ -327,7 +329,7 @@ function registerWriteTools(server: McpServer) {
     title: "Save a chat handoff",
     description: "Saves a summary of this chat as a handoff, so the user can continue in a new chat (with get_latest_handoff). Write the summary yourself from this conversation, in the user's handoff format: " + handoffPrompt + " Show the summary to the user, then save it. Only the latest 10 handoffs are kept.",
     inputSchema: {
-      summary: z.string().max(16000).describe("The handoff summary, with the headings Goal, Decisions made, Current state, Open questions, Next steps."),
+      summary: z.string().max(16000).describe("The handoff summary, with the headings Goal, Decisions made, Current state, Open questions, Next steps. Private parts as [[value]]."),
       title: z.string().max(100).optional().describe("A title. Leave out to use the Goal line, as the website does.")
     },
     annotations: changes

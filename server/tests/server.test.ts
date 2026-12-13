@@ -368,6 +368,8 @@ test("with Create and edit the write tools and the handoff prompt are offered", 
   assert.deepEqual(tools.map(t => t.name), [...readTools, ...writeTools]);
   assert.ok(tools.filter(t => writeTools.includes(t.name)).every(t => t.annotations?.readOnlyHint === false));
   assert.equal(tools.find(t => t.name === "edit_note")!.annotations?.destructiveHint, true);
+  // Every tool that writes text explains how to mark something private (apps may not pass on the server's instructions).
+  for (const name of ["create_note", "remember", "edit_note"]) assert.match(tools.find(t => t.name === name)!.description!, /\[\[male\]\]/);
   assert.deepEqual((await client.listPrompts()).prompts.map(p => p.name), ["continue", "handoff"]);
   const { handoffPrompt } = await import("../../src/lib/vault.ts");
   const prompt = await client.getPrompt({ name: "handoff" });
