@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Info, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, ClipboardList, Copy, Info, Download, Eye, EyeOff, History, Layers3, LockKeyhole, LogOut, MessageSquareText, Package, PenLine, Plus, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { blank, colors, handoffLimit, countPrivate, hideValues, privateValues, formatMarked, unmark, hideRevealedEdit, placeholderNote, typeLabels, privateSpanAt, rebaseEdit, previewEditLimit, templates, templatesFor, formatContext, handoffPrompt, handoffTitle, icons, mergeSelection, targetInfo, targets, types, type Action, type Fields, type Note, type Target, type Vault } from "./lib/vault";
 import { Avatar, copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 import type { Activity } from "./lib/storage";
+import { mcpServerUrl } from "./lib/firebase";
 export type Mutate = (action: Action) => Promise<boolean>;
 /** Shown in a dialog's footer when closing would lose unsaved changes. */
 function DiscardBar({ className = "modal-foot", message = "Discard your changes?", onKeep, onDiscard }: { className?: string; message?: string; onKeep: () => void; onDiscard: () => void }) {
@@ -385,7 +386,7 @@ function ConnectedApps({ listApps, disconnect }: { listApps: () => Promise<Conne
   const perms = (app: ConnectedApp) => ["read", ...(app.scopes.includes("notes:write") ? ["create and edit"] : []), ...(app.scopes.includes("private:read") ? ["private details"] : [])].join(", ");
   return <section className="connected-apps"><h3>Connected apps</h3>
     {error && <p className="delete-error" role="alert">{error}</p>}
-    {apps === null ? !error && <p>Loading…</p> : !apps.length ? <p>No AI apps are connected. Connect Locked Notes from Claude or ChatGPT to use your notes in their chats.</p>
+    {apps === null ? !error && <p>Loading…</p> : !apps.length ? <p>No AI apps are connected. Select Connect AI app at the top of the page to see how.</p>
       : <ul>{apps.map(app => <li key={app.clientId}><div><strong>{app.clientName}</strong><small>{app.redirectHost} · can {perms(app)} · connected {shortDate(app.createdAt)}, last used {shortDate(app.lastUsedAt)}</small></div><button className="button ghost" disabled={removing === app.clientId} onClick={() => void remove(app)}>{removing === app.clientId ? "Disconnecting…" : "Disconnect"}</button></li>)}</ul>}
   </section>;
 }
@@ -481,4 +482,34 @@ export function Guide({ onClose }: { onClose: () => void }) {
     <div><span className="tile blue"><History size={20}/></span><section><h3>Move a long chat to a new one</h3><p>When a chat gets too long, select Chat handoff on the home screen and paste the summary your chat writes. It saves when you close the window and appears under Handoffs in the sidebar; your {handoffLimit} latest are kept. Select Build context on it to start a fresh chat where you left off.</p></section></div>
     <p className="form-tip"><LockKeyhole size={16}/>Sign in with Google to keep a private vault across devices. Everyone starts with an empty vault and templates to help write the first notes.</p>
   </div><div className="modal-foot"><button className="button primary" onClick={onClose}>Got it</button></div></Modal>;
+}
+
+const connectSteps: Record<"claude" | "chatgpt" | "other", { label: string; steps: string[] }> = {
+  claude: { label: "Claude", steps: ["Open Claude and go to Settings → Connectors.", "Select Add custom connector.", "Name it Locked Notes and paste the server URL.", "Select Add, then Connect."] },
+  chatgpt: { label: "ChatGPT", steps: ["Open ChatGPT and go to Settings → Apps & Connectors.", "If you don't see an option to add your own connector, turn on Developer mode under Advanced settings.", "Create a connector named Locked Notes, paste the server URL and choose OAuth sign-in.", "Save it, then select Connect."] },
+  other: { label: "Other apps", steps: ["Find where your AI app adds an MCP server or custom connector (often under Settings → Connectors or Integrations).", "Paste the server URL. Choose OAuth if the app asks how to sign in.", "Select Connect."] },
+};
+
+/** Connect AI app: how to add Locked Notes to Claude, ChatGPT or another MCP app. Opened from the top bar. */
+export function ConnectApp({ signedIn, onBuild, onClose }: { signedIn: boolean; onBuild: () => void; onClose: () => void }) {
+  const [app, setApp] = useState<keyof typeof connectSteps>("claude");
+  const [copied, setCopied] = useState(false);
+  const url = mcpServerUrl ? mcpServerUrl + "/mcp" : "";
+  async function copy() { if (await copyText(url)) { setCopied(true); setTimeout(() => setCopied(false), 1800); } }
+  return <Modal title="Connect an AI app" description="Let Claude, ChatGPT or another AI app read and update your vault from a chat." onClose={onClose}>
+    <div className="guide connect-app">
+      <section><h3>1. Copy the server URL</h3>
+        {url ? <div className="connect-url"><input aria-label="Locked Notes server URL" readOnly value={url} onFocus={e => e.target.select()}/><button className="button secondary" onClick={() => void copy()}>{copied ? <Check size={15}/> : <Copy size={15}/>}{copied ? "Copied" : "Copy"}</button></div>
+        : <p className="delete-error" role="alert">Connecting AI apps isn't set up on this copy of the site yet.</p>}</section>
+      <section><h3>2. Add it in your AI app</h3>
+        <div className="filter-tabs connect-tabs" role="group" aria-label="AI app">{(Object.keys(connectSteps) as (keyof typeof connectSteps)[]).map(k => <button key={k} className={app === k ? "filter on" : "filter"} aria-pressed={app === k} onClick={() => setApp(k)}>{connectSteps[k].label}</button>)}</div>
+        <ol className="connect-steps">{connectSteps[app].steps.map(step => <li key={step}>{step}</li>)}</ol>
+        <p className="connect-note">Menu names can differ a little between app versions and plans.</p></section>
+      <section><h3>3. Sign in and approve</h3><p>Your AI app opens Locked Notes. Sign in with Google and choose what the app may do. Reading is always included. You can let it create and edit notes too, and it can never delete anything.</p></section>
+      <section><h3>4. Ask in plain words</h3><p>Try "What's in my Locked Notes vault?" or "Save a handoff of this chat to Locked Notes". Say "Locked Notes" so the app doesn't use its own memory instead.</p></section>
+      <p className="form-tip"><LockKeyhole size={16}/>{signedIn ? "See and disconnect connected apps, and undo what an AI changed, in Account." : "Connected apps use your signed-in vault. Notes in this guest vault aren't shared with them."}</p>
+      <div className="connect-fallback"><MessageSquareText size={18}/><p>App doesn't support connectors? Use Build context to copy your notes and paste them into any chat.</p><button className="button ghost" onClick={onBuild}><Layers3 size={15}/>Build context</button></div>
+    </div>
+    <div className="modal-foot"><button className="button primary" onClick={onClose}>Done</button></div>
+  </Modal>;
 }

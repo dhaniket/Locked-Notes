@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Clock, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronDown, CircleHelp, Clock, Copy, EyeOff, FileText, Folder, Grid2X2, History, Layers3, LayoutDashboard, List, LockKeyhole, LogIn, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, PenLine, Plug, Plus, Search, Sparkles, Star, UserRound, X } from "lucide-react";
 import { actionSchema, applyAction, handoffLimit, countPrivate, typeLabels, emptyVault, mergeVault, parseExport, describeAdded, templatesFor, redactPrivate, exportVault, types, vaultSchema, type Action, type Note, type Vault } from "./lib/vault";
-import { Account, ActivityDialog, Builder, CollectionDialog, Editor, Guide, Handoff } from "./dialogs";
+import { Account, ActivityDialog, Builder, CollectionDialog, ConnectApp, Editor, Guide, Handoff } from "./dialogs";
 import { Avatar, copyText, Modal, Tile } from "./ui";
 
 import type { User } from "firebase/auth";
 import { confirmWithGoogle, finishRedirect, googleSignIn, logOut, removeAccount } from "./lib/firebase";
 
-type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "collection"; id?: string } | { kind: "handoff" | "guide" | "account" | "activity" | "manual" };
+type Popup = { kind: "edit"; id?: string; template?: string } | { kind: "builder"; ids?: string[]; bundleId?: string } | { kind: "collection"; id?: string } | { kind: "handoff" | "guide" | "account" | "activity" | "manual" | "connect" };
 const sessionKey = "locked-notes.demo.v1";
 /** A message to show once the page has switched to the guest workspace (after signing out or deleting the account). */
 const noticeKey = "locked-notes.notice";
@@ -260,7 +260,7 @@ export default function Workspace({ account }: { account: User | null }) {
     </aside>
     <div className="main-area">
       <header className="topbar"><div className="breadcrumb"><button className="icon menu-toggle" onClick={() => setMenu(true)} aria-label="Open navigation"><Menu size={22}/></button><button className="icon panel-toggle" onClick={toggleSidebar} aria-label={collapsed ? "Show sidebar" : "Hide sidebar"} aria-expanded={!collapsed} title={collapsed ? "Show sidebar" : "Hide sidebar"}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button><span className="crumb-sep"/><strong>{section}</strong></div>
-      <div className="top-utils"><span className="private-mark"><LockKeyhole size={14}/>{user ? "Private vault" : "Guest vault"}</span><span className="util-sep"/>{user ? <button className="button signin" onClick={() => open({ kind: "account" })}><span className="top-avatar"><Avatar photo={account?.photoURL} size={22}/></span>Account</button> : signInLink}</div></header>
+      <div className="top-utils"><button className="button signin connect-btn" onClick={() => open({ kind: "connect" })} aria-label="Connect AI app" title="Connect Locked Notes to an AI app"><Plug size={15}/><span>Connect AI app</span></button><span className="private-mark"><LockKeyhole size={14}/>{user ? "Private vault" : "Guest vault"}</span><span className="util-sep"/>{user ? <button className="button signin" onClick={() => open({ kind: "account" })}><span className="top-avatar"><Avatar photo={account?.photoURL} size={22}/></span>Account</button> : signInLink}</div></header>
       <main>{nav === "overview" && <section className="hero"><div className="hero-dots" aria-hidden="true"/><div className="orbital ring-one" aria-hidden="true"/><div className="orbital ring-two" aria-hidden="true"/>
       <div className="hero-art" aria-hidden="true"><img src="/vault-art.webp" alt="" fetchPriority="high"/></div>
       <span className="twinkle t1" aria-hidden="true">✦</span><span className="twinkle t2" aria-hidden="true">✦</span><span className="twinkle t3" aria-hidden="true">✧</span>
@@ -285,6 +285,7 @@ export default function Workspace({ account }: { account: User | null }) {
     {popup?.kind === "builder" && <Builder vault={vault} initialCollection={currentCollection?.id} initialIds={builderIds} initialBundle={popup.bundleId} mutate={mutate} busy={busy} guest={!user} notify={notify} onClose={close}/>}
     {popup?.kind === "handoff" && <Handoff vault={vault} guest={!user} mutate={mutate} busy={busy} onClose={close} notify={notify} onSaved={() => { setPopup(null); navigate("handoffs"); }}/>}
     {popup?.kind === "guide" && <Guide onClose={close}/>}
+    {popup?.kind === "connect" && <ConnectApp signedIn={!!user} onBuild={() => open({ kind: "builder" })} onClose={close}/>}
     {popup?.kind === "account" && <Account name={user || label} email={account?.email} photo={account?.photoURL} ready={ready} busy={busy} onExport={downloadBackup} onSignOut={signOutNow} listApps={listApps} disconnectApp={disconnectApp} onActivity={() => setPopup({ kind: "activity" })} onImport={importFile} onDelete={deleteEverything} onClose={close}/>}
     {popup?.kind === "activity" && <ActivityDialog listActivity={listActivity} undo={undoActivity} busy={busy} onBack={() => setPopup({ kind: "account" })} onClose={close}/>}
     {popup?.kind === "manual" && <Modal title="Copy note" description="Select the note text and copy it to your clipboard." onClose={close}><div className="form-body"><textarea aria-label="Note to copy" readOnly rows={7} value={manualText} onFocus={e => e.target.select()} autoFocus/></div></Modal>}

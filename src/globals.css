@@ -193,3 +193,14 @@ button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:
 .activity-list li.undone strong{color:#796f86;text-decoration:line-through}
 .activity-undone{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:13px;font-weight:600;color:#2f6b4f}
 @media(max-width:560px){.connect-card{padding:22px 18px 18px}.connected-apps li{flex-direction:column;align-items:stretch}}
+
+/* Top bar > Connect AI app */
+.connect-btn{color:#6a3fb8;border-color:#e2d6f3;background:#faf7fe}.connect-btn:hover{background:#f3ecfc}
+@media(max-width:560px){.connect-btn span{display:none}.connect-btn{padding:7px 9px}}
+.connect-app>section{margin-bottom:20px}.connect-app section>p{margin-top:5px}
+.connect-url{display:flex;gap:8px;margin-top:9px}.connect-url input{flex:1;min-width:0;border:1px solid #dcd7e5;border-radius:7px;padding:8px 10px;font:13px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:#383342;background:#f9f7fc}
+.connect-tabs{display:flex;margin-top:10px}
+.connect-steps{margin:12px 0 0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-height:1.55;color:#4f485c}
+.guide p.connect-note{font-size:12px;color:#857d90;margin-top:8px}
+.guide>.connect-fallback{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:13px 14px;border:1px solid var(--line);border-radius:10px;background:#faf9fc;color:#7a6f88}.connect-fallback svg{flex:none}.guide .connect-fallback p{margin:0;flex:1;font-size:13px}.connect-fallback .button{flex:none}
+@media(max-width:560px){.connect-fallback{flex-wrap:wrap}}
