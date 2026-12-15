@@ -204,3 +204,11 @@ button.account-box:focus-visible{outline:2px solid var(--accent);outline-offset:
 .guide p.connect-note{font-size:12px;color:#857d90;margin-top:8px}
 .guide>.connect-fallback{display:flex;align-items:center;gap:12px;margin:16px 0 0;padding:13px 14px;border:1px solid var(--line);border-radius:10px;background:#faf9fc;color:#7a6f88}.connect-fallback svg{flex:none}.guide .connect-fallback p{margin:0;flex:1;font-size:13px}.connect-fallback .button{flex:none}
 @media(max-width:560px){.connect-fallback{flex-wrap:wrap}}
+
+/* Usage stats: consent banner and Account switch */
+.stats-banner{position:fixed;z-index:35;right:20px;bottom:20px;width:min(420px,calc(100% - 28px));background:#fff;border:1px solid #ddd6e6;border-radius:13px;box-shadow:0 10px 40px #30204329;padding:15px 16px;display:grid;gap:12px}
+.stats-banner p{font-size:13.5px;line-height:1.55;color:#4f485c}
+.stats-banner>div{display:flex;justify-content:flex-end;gap:8px}.stats-banner .button{min-height:34px;padding:7px 14px;font-size:13px}
+@media(max-width:560px){.stats-banner{right:14px;bottom:14px}}
+.usage-stats{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:8px;justify-items:start}
+.stats-switch{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:560;color:#3b3547;cursor:pointer}.stats-switch input{accent-color:var(--accent);width:17px;height:17px}

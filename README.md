@@ -169,7 +169,7 @@ Pushing to `main` deploys through CI. For a manual website deploy, **build first
 
 One-time CI setup, in the GitHub repository under **Settings → Environments → `production`** (deployment branches: `main` only):
 
-- **Variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_RECAPTCHA_SITE_KEY`, `VITE_MCP_SERVER_URL`, plus `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` for keyless sign-in. None of them are secrets. Never add the App Check debug token.
+- **Variables:** `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_RECAPTCHA_SITE_KEY`, `VITE_MCP_SERVER_URL`, optionally `VITE_FIREBASE_MEASUREMENT_ID` (usage stats, only after a visitor allows them), plus `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` for keyless sign-in. None of them are secrets. Never add the App Check debug token.
 - **Google Cloud:** a `github` Workload Identity pool whose OIDC provider trusts `https://token.actions.githubusercontent.com` with the condition `assertion.repository == 'dhaniket/Locked-Notes' && assertion.ref == 'refs/heads/main'`, and a `github-deploy` service account it may impersonate, with Firebase Hosting Admin, Firebase Viewer and the Cloud Run deploy roles. The server's own setup (Artifact Registry, Secret Manager, its runtime account, TTL policies, budgets) is in [server/README.md](server/README.md#deploy-cloud-run).
 
 ## Features in detail

@@ -15,7 +15,8 @@ const config = emulate ? {
   projectId: env.VITE_FIREBASE_PROJECT_ID, appId: env.VITE_FIREBASE_APP_ID
 };
 
-export const app = Object.values(config).every(Boolean) ? initializeApp(config) : null;
+// measurementId is optional: it only turns on usage stats (src/lib/analytics.ts), and only after the person allows them.
+export const app = Object.values(config).every(Boolean) ? initializeApp(!emulate && env.VITE_FIREBASE_MEASUREMENT_ID ? { ...config, measurementId: env.VITE_FIREBASE_MEASUREMENT_ID } : config) : null;
 export const auth = app && getAuth(app);
 // App Check: every Firestore request carries proof (invisible reCAPTCHA Enterprise / Fraud Defense) that it comes from this website, so scripts
 // that copy the public config can't use up the daily quota. Turned on in the Firebase console once metrics look right.

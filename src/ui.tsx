@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BookOpen, CodeXml, FileText, History, Layers3, ListChecks, PenLine, Sparkles, UserRound, X } from "lucide-react";
 import type { Note } from "./lib/vault";
+import { analyticsAvailable, setConsent, useConsent } from "./lib/analytics";
 export const noteIcons = { pen: PenLine, layers: Layers3, book: BookOpen, code: CodeXml, user: UserRound, list: ListChecks, spark: Sparkles, file: FileText, history: History };
 
 /** The Google profile picture, or a person icon if there is none or it doesn't load. */
@@ -75,4 +76,14 @@ export function downloadText(name: string, text: string, type: string) {
   link.href = url; link.download = name;
   document.body.appendChild(link); link.click(); link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Asks once whether to allow usage stats; nothing is tracked until the person selects Allow. Change it later in Account. */
+export function StatsBanner() {
+  const consent = useConsent();
+  if (!analyticsAvailable || consent) return null;
+  return <section className="stats-banner" aria-label="Usage stats">
+    <p>Allow anonymous usage stats to help improve Locked Notes? Only page visits are counted, never your notes.</p>
+    <div><button className="button ghost" onClick={() => setConsent("no")}>No thanks</button><button className="button primary" onClick={() => setConsent("yes")}>Allow</button></div>
+  </section>;
 }

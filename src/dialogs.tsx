@@ -4,6 +4,7 @@ import { blank, colors, handoffLimit, countPrivate, hideValues, privateValues, f
 import { Avatar, copyText, downloadText, Modal, Tile, noteIcons } from "./ui";
 import type { Activity } from "./lib/storage";
 import { mcpServerUrl } from "./lib/firebase";
+import { analyticsAvailable, setConsent, useConsent } from "./lib/analytics";
 export type Mutate = (action: Action) => Promise<boolean>;
 /** Shown in a dialog's footer when closing would lose unsaved changes. */
 function DiscardBar({ className = "modal-foot", message = "Discard your changes?", onKeep, onDiscard }: { className?: string; message?: string; onKeep: () => void; onDiscard: () => void }) {
@@ -457,6 +458,7 @@ export function Account({ name, email, photo, ready, busy, onExport, onImport, l
       {importError && <p className="delete-error" role="alert">{importError}</p>}
       <ConnectedApps listApps={listApps} disconnect={disconnectApp}/>
       <section className="ai-activity-link"><h3>AI activity</h3><p>See what connected AI apps changed in your vault in the last 30 days, and undo a change.</p><button className="button secondary" disabled={!ready} onClick={onActivity}><History size={15}/>Open AI activity</button></section>
+      <UsageStats/>
       {!confirming ? <section className="delete-account"><h3>Delete my data</h3><p>Permanently delete your notes, collections, saved contexts and AI activity, and remove your Locked Notes sign-in.</p><button className="button delete-context" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15}/>Delete my data</button></section>
       : <form className="delete-account confirming" onSubmit={e => { e.preventDefault(); void remove(); }}>
         <h3>Delete everything?</h3>
@@ -512,4 +514,13 @@ export function ConnectApp({ signedIn, onBuild, onClose }: { signedIn: boolean; 
     </div>
     <div className="modal-foot"><button className="button primary" onClick={onClose}>Done</button></div>
   </Modal>;
+}
+
+/** Account > Usage stats: change the choice made in the banner. */
+function UsageStats() {
+  const consent = useConsent();
+  if (!analyticsAvailable) return null;
+  return <section className="usage-stats"><h3>Usage stats</h3>
+    <label className="stats-switch"><input type="checkbox" checked={consent === "yes"} onChange={e => setConsent(e.target.checked ? "yes" : "no")}/><span>Share anonymous usage stats</span></label>
+    <p>Counts page visits with Google Analytics to help improve Locked Notes. Your notes are never sent. Turning this off stops it and removes its cookies.</p></section>;
 }

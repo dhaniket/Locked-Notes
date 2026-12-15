@@ -4,6 +4,8 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth } from "./lib/firebase";
 import Workspace from "./workspace";
 import Connect from "./connect";
+import { resumeAnalytics } from "./lib/analytics";
+import { StatsBanner } from "./ui";
 import "./globals.css";
 
 function App() {
@@ -16,7 +18,8 @@ function App() {
   if (account === undefined) return <main role="status">Opening Locked Notes…</main>;
   // An AI app connecting through the MCP server sends the person here to sign in and approve.
   if (location.pathname === "/connect") return <Connect account={account}/>;
-  return <Workspace key={account?.uid ?? "guest"} account={account}/>;
+  return <><Workspace key={account?.uid ?? "guest"} account={account}/><StatsBanner/></>;
 }
 
+resumeAnalytics();
 createRoot(document.getElementById("root")!).render(<App/>);
