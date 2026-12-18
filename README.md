@@ -1,6 +1,7 @@
 # Locked Notes
 
 [![CI/CD](https://github.com/dhaniket/Locked-Notes/actions/workflows/ci.yml/badge.svg)](https://github.com/dhaniket/Locked-Notes/actions/workflows/ci.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/dhaniket-locked-notes-dcue8d?v=a1cf656d18a54e7ce073ef7f368550fc)](https://m8ven.ai/mcp/dhaniket-locked-notes-dcue8d?s=readme)
 
 **Your personal vault of context for AI chats.** Save the preferences, background and instructions you keep retyping, then bring them into any AI chat: copy them from the website into ChatGPT, Claude, Gemini or any other assistant, or connect an AI app that supports MCP so it can read and update your vault directly.
 
